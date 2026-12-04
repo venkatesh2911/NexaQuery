@@ -1,6 +1,6 @@
 # Base image pinned by multi-arch index digest for reproducible, tamper-evident builds.
 # Dependabot (docker ecosystem) keeps this digest current -- see .github/dependabot.yml.
-FROM public.ecr.aws/lambda/python:3.13@sha256:4c8317b32edb58a427eea4ff829d42b27075633f0ae346ac06cf4d4cd82be9d3
+FROM public.ecr.aws/lambda/python:3.15@sha256:ff118eaa5fb0e4a322ae28c5b8a7337f5396eaca5f34d613b904b444f8a32dc0
 
 COPY requirements.txt ${LAMBDA_TASK_ROOT}/
 
