@@ -684,6 +684,149 @@ class TestTask1521CloudClosureAndUserAdminRBAC(unittest.TestCase):
             self.assertFalse(uf.exists())
             self.assertEqual(list(Path(tmpdir).glob("*.tmp.*")), [])
 
+    def test_ace03_persisted_auth_recovery_edge_cases_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            uf = Path(tmpdir) / "users.json"
+            provision_user_to_file(uf, "rec_stu", "StuPass!123", Role.STUDENT)
+            svc = AuthService(session_secret=TEST_SECRET, users_file=uf)
+            incident = {
+                "incident_type": "auth_consistency",
+                "operation": "auth.update_user_role.rollback",
+                "target_ref": "rec_stu",
+                "expected_state": {"expected_role": "student"},
+            }
+            self.assertTrue(svc.verify_auth_recovery_incident(incident))
+
+            # Malformed JSON -> fail closed
+            uf.write_text("{not valid json", encoding="utf-8")
+            self.assertFalse(svc.verify_auth_recovery_incident(incident))
+
+            # Wrong schema (dict instead of list) -> fail closed
+            uf.write_text('{"username": "rec_stu"}', encoding="utf-8")
+            self.assertFalse(svc.verify_auth_recovery_incident(incident))
+
+            # Invalid UTF-8 bytes -> fail closed
+            uf.write_bytes(b"\xff\xfe\xfd")
+            self.assertFalse(svc.verify_auth_recovery_incident(incident))
+
+            # Missing users file -> fail closed
+            uf.unlink()
+            self.assertFalse(svc.verify_auth_recovery_incident(incident))
+
+            # Unreadable users file (OSError) -> fail closed
+            provision_user_to_file(uf, "rec_stu", "StuPass!123", Role.STUDENT)
+            with patch.object(Path, "read_text", side_effect=OSError("permission denied")):
+                self.assertFalse(svc.verify_auth_recovery_incident(incident))
+
+    def test_ace03_provisioning_workflow_and_protected_local_access_control(self):
+        from auth import get_auth_service
+        import provision_local_auth as prov
+        from streamlit.testing.v1 import AppTest
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            uf = tmp / ".auth_users.json"
+            sf = tmp / ".session_secret"
+            fb = tmp / "fb.jsonl"
+
+            # Mismatched passwords rejected without writing files
+            with self.assertRaises(ValueError):
+                prov.run_interactive_provisioning(
+                    role="admin",
+                    users_file=uf,
+                    secret_file=sf,
+                    input_fn=lambda _p: "ace_adm",
+                    secret_input_fn=lambda prompt: "FirstPass!123" if "Confirm" not in prompt else "OtherPass!123",
+                )
+            self.assertFalse(uf.exists())
+
+            # Provision admin + student via hidden input simulation (never plaintext stored)
+            ephemeral_adm_pw = secrets.token_urlsafe(16)
+            ephemeral_stu_pw = secrets.token_urlsafe(16)
+            uname, rname = prov.run_interactive_provisioning(
+                role="admin",
+                users_file=uf,
+                secret_file=sf,
+                input_fn=lambda _p: "ace_adm",
+                secret_input_fn=lambda _p: ephemeral_adm_pw,
+            )
+            self.assertEqual((uname, rname), ("ace_adm", "admin"))
+            prov.run_interactive_provisioning(
+                role="student",
+                users_file=uf,
+                secret_file=sf,
+                input_fn=lambda _p: "ace_stu",
+                secret_input_fn=lambda _p: ephemeral_stu_pw,
+            )
+
+            raw_users = uf.read_text(encoding="utf-8")
+            self.assertNotIn(ephemeral_adm_pw, raw_users)
+            self.assertIn("scrypt$", raw_users)
+            loaded_secret = sf.read_text(encoding="utf-8").strip()
+            self.assertGreaterEqual(len(loaded_secret.encode("utf-8")), 32)
+
+            reset_auth_service_for_tests()
+            env = {
+                "NEXAQUERY_EXECUTION_MODE": "LOCAL",
+                "NEXAQUERY_AUTH_REQUIRED": "true",
+                "NEXAQUERY_SESSION_SECRET": loaded_secret,
+                "NEXAQUERY_AUTH_USERS_FILE": str(uf),
+                "NEXAQUERY_FEEDBACK_PATH": str(fb),
+            }
+            try:
+                with (
+                    patch.dict(os.environ, env),
+                    patch.object(sys, "path", [str(STREAMLIT_DIR), *sys.path]),
+                ):
+                    # Unauthenticated user sees Sign In, cannot access chat/review/recovery
+                    at = AppTest.from_file(str(STREAMLIT_DIR / "app.py"), default_timeout=20)
+                    at.run()
+                    self.assertTrue(any(b.key == "btn_signin" for b in at.button))
+                    self.assertFalse(any(t.key == "input" for t in at.text_input))
+                    self.assertFalse(any(b.key == "btn_run_recovery" for b in at.button))
+
+                    # Incorrect password rejected
+                    at.text_input("login_username").set_value("ace_stu").run()
+                    at.text_input("login_password").set_value("WrongPassword!1").run()
+                    [b for b in at.button if b.key == "btn_signin"][0].click().run()
+                    self.assertTrue(any("Invalid" in e.value for e in at.error))
+                    self.assertNotIn("auth_token", at.session_state)
+
+                    # Student signs in -> chat works, review & recovery hidden
+                    at.text_input("login_password").set_value(ephemeral_stu_pw).run()
+                    [b for b in at.button if b.key == "btn_signin"][0].click().run()
+                    self.assertIn("auth_token", at.session_state)
+                    self.assertTrue(any(t.key == "input" for t in at.text_input))
+                    self.assertFalse(any(b.key == "btn_run_recovery" for b in at.button))
+
+                    # Separate session stays unauthenticated
+                    at_other = AppTest.from_file(str(STREAMLIT_DIR / "app.py"), default_timeout=15)
+                    at_other.run()
+                    self.assertNotIn("auth_token", at_other.session_state)
+                    self.assertTrue(any(b.key == "btn_signin" for b in at_other.button))
+
+                    # Logout invalidates session and returns to Sign In
+                    stu_tok = at.session_state["auth_token"]
+                    [b for b in at.button if b.key == "btn_logout"][0].click().run()
+                    self.assertNotIn("auth_token", at.session_state)
+                    self.assertTrue(any(b.key == "btn_signin" for b in at.button))
+                    with self.assertRaises(AuthenticationError):
+                        get_auth_service().validate_session(stu_tok)
+
+                    # Admin signs in -> sees chat, recovery control, and review panel
+                    at_adm = AppTest.from_file(str(STREAMLIT_DIR / "app.py"), default_timeout=20)
+                    at_adm.run()
+                    at_adm.text_input("login_username").set_value("ace_adm").run()
+                    at_adm.text_input("login_password").set_value(ephemeral_adm_pw).run()
+                    [b for b in at_adm.button if b.key == "btn_signin"][0].click().run()
+                    self.assertIn("auth_token", at_adm.session_state)
+                    self.assertTrue(any(b.key == "btn_run_recovery" for b in at_adm.button))
+                    self.assertTrue(
+                        any("Human Review Summary" in exp.label for exp in at_adm.expander)
+                    )
+            finally:
+                reset_auth_service_for_tests()
+
 
 if __name__ == "__main__":
     unittest.main()

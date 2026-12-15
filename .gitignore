@@ -138,8 +138,22 @@ cdk.context.json
 
 .ash/*
 
-# Local runtime state / locks / logs
+# Local runtime state / locks / logs / local auth secrets
 *.lock
+.env.*
+*.users.json
 code/local_runtime/audit_log.jsonl
+code/local_runtime/.auth_users.json
+code/local_runtime/.session_secret
+code/local_runtime/.protected_local.env
 code/streamlit-app/feedback_log.jsonl
 code/streamlit-app/approved_examples.jsonl
+assets/data_query_data_source/ec2_pricing/staging/
+assets/data_query_data_source/ec2_pricing/backups/
+assets/data_query_data_source/ec2_pricing/active_manifest.json
+assets/data_query_data_source/ec2_pricing/ec2_pricing_refreshed.csv
+.models/
+backups/
+deploy/staging/secrets/
+*.secret
+.streamlit/secrets.toml

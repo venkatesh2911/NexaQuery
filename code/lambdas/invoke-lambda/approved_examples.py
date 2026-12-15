@@ -213,7 +213,7 @@ def _get_athena_guard_cls():
         return AthenaGuard
     except ImportError:
         if ACTION_LAMBDA_DIR.is_dir() and str(ACTION_LAMBDA_DIR) not in sys.path:
-            sys.path.insert(0, str(ACTION_LAMBDA_DIR))
+            sys.path.append(str(ACTION_LAMBDA_DIR))
             try:
                 from athena_guard import AthenaGuard  # type: ignore[import-not-found]
 
@@ -250,7 +250,7 @@ def load_validated_approved_examples_with_diagnostics(
     and rejection diagnostics (never exposing filesystem paths, SQL, or PII).
     """
     target = approved_path or get_approved_examples_path()
-    if not target.exists():
+    if not target.exists() or not target.is_file():
         return [], {
             "storage_available": False,
             "eligible_count": 0,
@@ -265,12 +265,12 @@ def load_validated_approved_examples_with_diagnostics(
 
     try:
         raw_lines = target.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return [], {
             "storage_available": False,
             "eligible_count": 0,
             "rejected_count": 0,
-            "reason": "Approved examples storage could not be read.",
+            "reason": "Approved examples storage could not be read or decoded.",
         }
 
     for line in raw_lines:

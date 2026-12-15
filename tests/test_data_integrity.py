@@ -54,10 +54,19 @@ class TestTask14DataIntegrityAndProvenance(unittest.TestCase):
         self.assertEqual(zip_p.schema_status, "VALID")
 
     def test_pricing_answer_discloses_static_snapshot_and_blocks_spot(self):
+        from local_db import DEFAULT_PRICING_CSV_PATH, LocalEC2Database
+
         res = process_local_query("What is the hourly price of t3.micro?")
-        self.assertIn("NOT live/current AWS pricing", res["answer"])
+        self.assertIn("NOT global/live AWS pricing", res["answer"])
         self.assertIn("source_provenance", res)
         self.assertTrue(res["grounding"]["references_verified"])
+
+        bundled_db = LocalEC2Database(csv_path=DEFAULT_PRICING_CSV_PATH)
+        try:
+            res_b = process_local_query("What is the hourly price of t3.micro?", local_db=bundled_db)
+            self.assertIn("NOT live/current AWS pricing", res_b["answer"])
+        finally:
+            bundled_db.close()
 
         spot_res = process_local_query("What is the spot price of t3.micro?")
         self.assertEqual(spot_res["route"]["route"], "UNSUPPORTED")
@@ -234,6 +243,188 @@ class TestTask141GroundingAndProvenanceClosure(unittest.TestCase):
             app_prov["ec2_dg_zip"]["dataset_version_or_checksum"],
             eval_prov["ec2_dg_zip"]["dataset_version_or_checksum"],
         )
+
+
+class TestMission12ProvenanceFreshnessAndTrust(unittest.TestCase):
+    """ACE Mission 12: Data source transparency, freshness, quality, and UI trust."""
+
+    def test_data_status_reports_sources_unknown_refresh_import_time_and_quality(self):
+        from datetime import datetime, timezone
+        from local_db import DEFAULT_PRICING_CSV_PATH, LocalEC2Database
+        from local_engine import get_local_data_status, get_local_health_status
+
+        # 1. Explicit bundled snapshot verification (1,056 rows, UNKNOWN refresh date)
+        bundled_db = LocalEC2Database(csv_path=DEFAULT_PRICING_CSV_PATH)
+        try:
+            status = get_local_data_status(local_db=bundled_db)
+        finally:
+            bundled_db.close()
+        self.assertFalse(status["is_live_data"])
+        self.assertEqual(status["freshness_status"], "static_snapshot")
+        # Never substitute today's date for a missing upstream refresh date
+        today_prefix = datetime.now(timezone.utc).date().isoformat()
+        self.assertEqual(status["last_successful_refresh_date"], "UNKNOWN")
+        self.assertNotIn(today_prefix, status["last_successful_refresh_date"])
+
+        # 2. Active us-east-1 snapshot verification (1,288 rows, verified publication/fetch timestamps)
+        active_status = get_local_data_status()
+        self.assertFalse(active_status["is_live_data"])
+        self.assertEqual(active_status["freshness_status"], "refreshed_snapshot")
+        self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["quality"]["record_count"], 1288)
+        self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["quality"]["missing_reserved_rows"], 544)
+        self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["pricing_region"], "us-east-1")
+
+        csv_ds = status["datasets"]["ec2_pricing_csv"]
+        zip_ds = status["datasets"]["ec2_dg_zip"]
+
+        self.assertEqual(csv_ds["source_name"], "ec2_pricing_762.csv")
+        self.assertEqual(csv_ds["original_url"], "UNKNOWN")
+        self.assertEqual(csv_ds["license_terms"], "UNKNOWN")
+        self.assertEqual(csv_ds["last_successful_refresh_date"], "UNKNOWN")
+        self.assertNotEqual(csv_ds["local_import_timestamp"], "UNKNOWN")
+        self.assertEqual(csv_ds["quality"]["record_count"], 1056)
+        self.assertEqual(csv_ds["quality"]["duplicate_instance_names"], 0)
+        self.assertEqual(csv_ds["quality"]["zero_spot_rows"], 1056)
+        self.assertIn("linux_spot_minimum_cost_hourly", csv_ds["quality"]["excluded_columns"])
+
+        self.assertEqual(zip_ds["source_name"], "ec2_dg.zip")
+        self.assertEqual(zip_ds["license_terms"], "UNKNOWN")
+        self.assertEqual(zip_ds["last_successful_refresh_date"], "UNKNOWN")
+        self.assertNotEqual(zip_ds["local_import_timestamp"], "UNKNOWN")
+        self.assertEqual(zip_ds["quality"]["record_count"], 761)
+        self.assertEqual(zip_ds["quality"]["unique_url_count"], 651)
+        self.assertEqual(zip_ds["quality"]["skipped_checkpoints"], 1)
+        self.assertEqual(zip_ds["quality"]["typo_concent_key_count"], 761)
+        self.assertTrue(
+            any(u.startswith("https://docs.aws.amazon.com/") for u in zip_ds["sample_reference_urls"])
+        )
+
+        health = get_local_health_status()
+        self.assertIn("data_status", health["checks"])
+        self.assertEqual(health["checks"]["data_status"]["datasets"]["ec2_pricing_csv"]["pricing_region"], "us-east-1")
+
+    def test_missing_price_duplicate_rows_and_unavailable_files_reported_safely(self):
+        from local_db import LocalEC2Database
+        from local_engine import get_local_data_status
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            missing_price_csv = tmp / "missing_price.csv"
+            missing_price_csv.write_text(
+                "Instance_Name_Alias,Instance_Name,Instance_Memory_GiB,Number_vCPUs,"
+                "Instance_Storage_Type_and_Capacity,Network_Performance,"
+                "On_Demand_hourly_price,Linux_Reserved_Cost_1_Year_Hourly,Linux_Spot_Minimum_Cost_Hourly\n"
+                "t3 micro,t3.micro,1.0,2,EBS Only,Up to 5 Gigabit,,0.0061,0.0\n",
+                encoding="utf-8",
+            )
+            # LocalEC2Database must NEVER convert a missing price cell into 0.0
+            with self.assertRaises(ValueError):
+                LocalEC2Database(csv_path=missing_price_csv)
+
+            missing_zip = tmp / "missing_kb.zip"
+            bad_status = get_local_data_status(csv_path=missing_price_csv, zip_path=missing_zip)
+            csv_s = bad_status["datasets"]["ec2_pricing_csv"]
+            zip_s = bad_status["datasets"]["ec2_dg_zip"]
+            self.assertFalse(csv_s["available"])
+            self.assertEqual(csv_s["schema_status"], "INVALID")
+            self.assertTrue(any("On_Demand_hourly_price" in e for e in csv_s["quality"]["errors"]))
+            self.assertFalse(zip_s["available"])
+            self.assertEqual(zip_s["dataset_version_or_checksum"], "UNAVAILABLE")
+            # Raw filesystem temp dir paths must be redacted
+            for msg in bad_status["warnings"]:
+                self.assertNotIn(str(tmp), msg)
+
+            # Duplicate instance names reported cleanly
+            dup_csv = tmp / "dup_price.csv"
+            dup_csv.write_text(
+                "Instance_Name_Alias,Instance_Name,Instance_Memory_GiB,Number_vCPUs,"
+                "Instance_Storage_Type_and_Capacity,Network_Performance,"
+                "On_Demand_hourly_price,Linux_Reserved_Cost_1_Year_Hourly,Linux_Spot_Minimum_Cost_Hourly\n"
+                "a,t3.micro,1.0,2,EBS Only,Up to 5 Gigabit,0.0104,0.0061,0.0\n"
+                "b,t3.micro,1.0,2,EBS Only,Up to 5 Gigabit,0.0104,0.0061,0.0\n",
+                encoding="utf-8",
+            )
+            dup_status = get_local_data_status(csv_path=dup_csv, zip_path=missing_zip)
+            self.assertFalse(dup_status["datasets"]["ec2_pricing_csv"]["available"])
+            self.assertGreaterEqual(dup_status["datasets"]["ec2_pricing_csv"]["quality"]["duplicate_instance_names"], 1)
+
+    def test_streamlit_data_sources_panel_and_per_answer_provenance_preserve_auth_and_feedback(self):
+        import os
+        import secrets
+        from unittest.mock import patch
+        from streamlit.testing.v1 import AppTest
+        from auth import Role, provision_user_to_file, reset_auth_service_for_tests
+
+        st_dir = ROOT_DIR / "code" / "streamlit-app"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            users_file = tmp / "m12_users.json"
+            fb_file = tmp / "m12_fb.jsonl"
+            app_file = tmp / "m12_approved.jsonl"
+            audit_file = tmp / "m12_audit.jsonl"
+            app_file.write_text("", encoding="utf-8")
+            provision_user_to_file(users_file, "m12_stu", "StuPass!1234", Role.STUDENT)
+
+            from local_db import DEFAULT_PRICING_CSV_PATH
+            import local_engine as le
+
+            added_st = str(st_dir) not in sys.path
+            if added_st:
+                sys.path.insert(0, str(st_dir))
+            with patch.dict(
+                os.environ,
+                {
+                    "NEXAQUERY_EXECUTION_MODE": "LOCAL",
+                    "NEXAQUERY_AUTH_REQUIRED": "true",
+                    "NEXAQUERY_SESSION_SECRET": secrets.token_urlsafe(36),
+                    "NEXAQUERY_AUTH_USERS_FILE": str(users_file),
+                    "NEXAQUERY_FEEDBACK_PATH": str(fb_file),
+                    "NEXAQUERY_APPROVED_EXAMPLES_PATH": str(app_file),
+                    "NEXAQUERY_AUDIT_LOG_PATH": str(audit_file),
+                    "NEXAQUERY_PRICING_CSV_PATH": str(DEFAULT_PRICING_CSV_PATH),
+                },
+            ), patch.object(le, "_LOCAL_DB", None):
+                reset_auth_service_for_tests()
+                try:
+                    # 1. Unauthenticated user does NOT see Data Sources panel
+                    at = AppTest.from_file(str(st_dir / "app.py"), default_timeout=20)
+                    at.run()
+                    self.assertFalse(at.exception)
+                    self.assertFalse(
+                        any("STATIC BUNDLED SNAPSHOTS" in w.value for w in at.warning)
+                    )
+
+                    # 2. Authenticated user sees Data Sources panel, static disclosure,
+                    #    both datasets' metadata, per-answer provenance, and working feedback
+                    at.text_input("login_username").set_value("m12_stu").run()
+                    at.text_input("login_password").set_value("StuPass!1234").run()
+                    [b for b in at.button if b.key == "btn_signin"][0].click().run()
+                    self.assertFalse(at.exception)
+
+                    all_warnings = "\n".join(w.value for w in at.warning)
+                    all_captions = "\n".join(c.value for c in at.caption)
+                    all_markdown = "\n".join(m.value for m in at.markdown)
+                    self.assertIn("STATIC BUNDLED SNAPSHOTS", all_warnings)
+                    self.assertIn("ec2_pricing_762.csv", all_markdown)
+                    self.assertIn("ec2_dg.zip", all_markdown)
+                    self.assertIn("Upstream Refresh / Capture Date: `UNKNOWN`", all_captions)
+
+                    at.text_input(key="input").set_value(
+                        "What is the hourly price of t3.micro and how do security groups work?"
+                    ).run()
+                    self.assertFalse(at.exception)
+                    ans_text = at.session_state["answers"][-1]
+                    self.assertIn("Dataset Provenance:", ans_text)
+                    self.assertIn("Database: `ec2_pricing_762.csv`", ans_text)
+                    self.assertIn("Docs: `ec2_dg.zip`", ans_text)
+                    self.assertIn("refresh=`UNKNOWN`", ans_text)
+
+                    at.button(key="fb_up_0").click().run()
+                    self.assertTrue(any("Feedback recorded" in s.value for s in at.success))
+                finally:
+                    if added_st and str(st_dir) in sys.path:
+                        sys.path.remove(str(st_dir))
+                    reset_auth_service_for_tests()
 
 
 if __name__ == "__main__":

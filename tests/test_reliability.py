@@ -144,12 +144,25 @@ class TestTask13HybridPartialFailureAndHealth(unittest.TestCase):
         )
 
     def test_local_health_status_distinguishes_ready_degraded_unavailable(self):
+        from local_db import DEFAULT_PRICING_CSV_PATH, LocalEC2Database
+
         healthy = get_local_health_status()
         self.assertEqual(healthy["status"], "ready")
         self.assertTrue(healthy["process_running"])
         self.assertTrue(healthy["can_accept_requests"])
         self.assertGreater(healthy["sources"]["knowledge_base"]["document_count"], 700)
-        self.assertEqual(healthy["sources"]["local_database"]["row_count"], 1056)
+        self.assertEqual(healthy["sources"]["local_database"]["row_count"], 1288)
+
+        # Preserve explicit 1,056-row bundled snapshot check
+        bundled_db = LocalEC2Database(csv_path=DEFAULT_PRICING_CSV_PATH)
+        try:
+            bundled_health = get_local_health_status(
+                retriever=get_local_retriever(),
+                local_db=bundled_db,
+            )
+            self.assertEqual(bundled_health["sources"]["local_database"]["row_count"], 1056)
+        finally:
+            bundled_db.close()
 
         degraded = get_local_health_status(
             retriever=get_local_retriever(),

@@ -889,3 +889,86 @@ def get_audit_trail() -> SecurityAuditTrail:
 def get_metrics_registry() -> BoundedMetricsRegistry:
     return _METRICS
 
+
+def get_readiness_status(
+    *,
+    shared_store: Optional[Any] = None,
+    backup_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Production readiness check (distinct from basic liveness).
+    Never reports ready=True when mandatory shared persistence or pricing data is unavailable.
+    """
+    from secrets_manager import get_secrets_health_summary
+    from shared_store import create_shared_store_from_env, is_shared_persistence_required
+
+    checks: Dict[str, Any] = {}
+    ready = True
+
+    # 1. Database / shared persistence check
+    db_required = is_shared_persistence_required()
+    if shared_store is not None:
+        db_status = shared_store.check_readiness()
+    else:
+        try:
+            store = create_shared_store_from_env()
+            db_status = (
+                store.check_readiness()
+                if store is not None
+                else {"ready": not db_required, "backend": "local_single_process", "required": db_required}
+            )
+            if store is not None:
+                store.close()
+        except Exception as exc:
+            db_status = {"ready": False, "backend": "postgresql", "error": type(exc).__name__, "required": db_required}
+    checks["persistence"] = db_status
+    if db_required and not db_status.get("ready"):
+        ready = False
+
+    # 2. Pricing dataset freshness check
+    active_man = ROOT_DIR / "assets" / "data_query_data_source" / "ec2_pricing" / "active_manifest.json"
+    if active_man.is_file():
+        try:
+            man = json.loads(active_man.read_text(encoding="utf-8"))
+            checks["pricing"] = {
+                "ready": True,
+                "region": man.get("region"),
+                "publication_date": man.get("publication_or_effective_date"),
+                "is_live_data": bool(man.get("is_live_data", False)),
+                "record_count": man.get("record_count"),
+            }
+        except Exception as exc:
+            checks["pricing"] = {"ready": False, "error": type(exc).__name__}
+            ready = False
+    else:
+        checks["pricing"] = {"ready": False, "error": "active_manifest_missing"}
+        ready = False
+
+    # 3. AI provider & NLI runtime availability
+    try:
+        from answer_generator import inspect_local_llm_runtime
+
+        llm = inspect_local_llm_runtime()
+        checks["ai_provider"] = {
+            "configured_provider": llm.get("configured_provider"),
+            "available": bool(llm.get("available", True)),
+        }
+    except Exception as exc:
+        checks["ai_provider"] = {"configured_provider": "unknown", "available": False, "error": type(exc).__name__}
+
+    # 4. Secrets & backup status (metadata only, zero secret values)
+    checks["secrets"] = get_secrets_health_summary()
+    b_root = backup_root or (ROOT_DIR / "backups")
+    latest_bkp = None
+    if b_root.is_dir():
+        dirs = sorted([d for d in b_root.iterdir() if d.is_dir() and d.name.startswith("nexaquery_backup_")])
+        if dirs:
+            latest_bkp = dirs[-1].name
+    checks["backups"] = {"latest_backup": latest_bkp, "backup_present": latest_bkp is not None}
+
+    return {
+        "live": True,
+        "ready": ready,
+        "checks": checks,
+    }
+

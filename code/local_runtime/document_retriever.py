@@ -9,6 +9,7 @@ Preserves original document IDs, URLs, Topics, and text while excluding
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -42,6 +43,9 @@ _SYNONYMS: Dict[str, Tuple[str, ...]] = {
 }
 
 MAX_QUERY_CHARS = 1000
+MAX_ARCHIVE_ENTRIES = 5000
+MAX_ENTRY_BYTES = 2_000_000
+MAX_TOTAL_UNCOMPRESSED_BYTES = 100_000_000
 
 
 def _normalize_token(token: str) -> str:
@@ -69,6 +73,100 @@ def _expand_query_terms(terms: List[str]) -> List[Tuple[str, float]]:
             if norm_syn not in weights:
                 weights[norm_syn] = 0.35
     return list(weights.items())
+
+
+def _clean_document_text(text: str, topic: str = "") -> str:
+    """Normalize whitespace and strip repeated AWS doc header/breadcrumb boilerplate."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return ""
+
+    # Strip duplicated "<Title> - Amazon Elastic Compute Cloud" header prefixes
+    cleaned = re.sub(
+        r"^(?P<hdr>.{4,140}?\s-\sAmazon Elastic Compute Cloud)\s+(?P=hdr)\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"^.{4,140}?\s-\sAmazon Elastic Compute Cloud\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # Strip AWS navigation breadcrumbs (e.g., "Documentation Amazon EC2 User Guide Overview")
+    cleaned = re.sub(
+        r"^(?:Amazon Elastic Compute Cloud\s+)?Documentation\s+Amazon EC2\s+(?:User Guide|API Reference)\s+(?:Overview\s+)?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # Strip repeated leading topic title if it immediately precedes body sentences
+    norm_topic = " ".join(str(topic or "").split())
+    if norm_topic:
+        escaped = re.escape(norm_topic)
+        cleaned = re.sub(
+            rf"^{escaped}(?:\s+for\s+your\s+EC2\s+instances?)?\s+",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+    return cleaned.strip() or " ".join(str(text or "").split())
+
+
+def _extract_relevant_excerpt(
+    cleaned_text: str,
+    query_terms: List[str],
+    max_chars: int = 480,
+) -> str:
+    """Select non-redundant, query-relevant sentences in document order without inventing text."""
+    if not cleaned_text:
+        return ""
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?])\s+", cleaned_text)
+        if s.strip()
+    ]
+    if not sentences:
+        return cleaned_text[:max_chars] + ("..." if len(cleaned_text) > max_chars else "")
+
+    # Deduplicate identical sentences while preserving order
+    unique_sentences: List[str] = []
+    seen_norm: set[str] = set()
+    for s in sentences:
+        key = s.lower()
+        if key not in seen_norm:
+            seen_norm.add(key)
+            unique_sentences.append(s)
+
+    q_set = set(query_terms)
+    scored_idx: List[Tuple[float, int]] = []
+    for idx, sent in enumerate(unique_sentences):
+        s_tokens = set(_tokenize(sent))
+        overlap = len(q_set & s_tokens)
+        # Preserve cohesive lead overview sentences on near-ties
+        pos_bonus = max(0.0, 2.2 - idx * 0.65)
+        scored_idx.append((float(overlap) + pos_bonus, idx))
+
+    # Pick highest-scoring sentences up to max_chars, then order by appearance
+    selected: List[int] = []
+    total_len = 0
+    for _score, idx in sorted(scored_idx, key=lambda x: (-x[0], x[1])):
+        sent_len = len(unique_sentences[idx]) + (1 if selected else 0)
+        if selected and total_len + sent_len > max_chars:
+            continue
+        if not selected and len(unique_sentences[idx]) > max_chars:
+            return unique_sentences[idx][: max_chars - 3].rstrip() + "..."
+        selected.append(idx)
+        total_len += sent_len
+        if total_len >= max_chars - 40:
+            break
+
+    if not selected:
+        return cleaned_text[:max_chars] + ("..." if len(cleaned_text) > max_chars else "")
+
+    ordered = [unique_sentences[i] for i in sorted(selected)]
+    return " ".join(ordered)
 
 
 def _is_safe_archive_member(name: str) -> bool:
@@ -101,6 +199,10 @@ class LocalDocumentRetriever:
         self.documents: List[Dict[str, str]] = []
         self.skipped_checkpoints: int = 0
         self.malformed_count: int = 0
+        self.typo_concent_key_count: int = 0
+        self.unique_url_count: int = 0
+        self.loaded_at: str = "UNKNOWN"
+        self.sample_urls: List[str] = []
         self._idf: Dict[str, float] = {}
         self._avg_body_len: float = 1.0
         self._load_archive()
@@ -111,9 +213,15 @@ class LocalDocumentRetriever:
 
         docs: List[Dict[str, str]] = []
         df: Dict[str, int] = {}
+        total_uncompressed = 0
         try:
             with zipfile.ZipFile(self.zip_path, "r") as zf:
-                for info in zf.infolist():
+                infos = zf.infolist()
+                if len(infos) > MAX_ARCHIVE_ENTRIES:
+                    raise ValueError(
+                        f"Archive entry count ({len(infos)}) exceeds safety limit ({MAX_ARCHIVE_ENTRIES})."
+                    )
+                for info in infos:
                     if info.is_dir():
                         continue
                     if not _is_safe_archive_member(info.filename):
@@ -123,6 +231,15 @@ class LocalDocumentRetriever:
                     if ".ipynb_checkpoints/" in info.filename:
                         self.skipped_checkpoints += 1
                         continue
+                    if info.file_size > MAX_ENTRY_BYTES:
+                        raise ValueError(
+                            f"Archive entry '{info.filename}' exceeds max size limit ({MAX_ENTRY_BYTES} bytes)."
+                        )
+                    total_uncompressed += int(info.file_size or 0)
+                    if total_uncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES:
+                        raise ValueError(
+                            f"Archive total uncompressed size exceeds safety limit ({MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)."
+                        )
                     raw = zf.read(info.filename).decode("utf-8", errors="replace")
                     try:
                         obj = json.loads(raw)
@@ -138,6 +255,8 @@ class LocalDocumentRetriever:
                     if not topic or not url.startswith(("http://", "https://")) or not text:
                         self.malformed_count += 1
                         continue
+                    if "Concent" in obj and "Content" not in obj:
+                        self.typo_concent_key_count += 1
                     topic_tokens = _tokenize(topic)
                     body_tokens = _tokenize(text)
                     topic_set = frozenset(topic_tokens)
@@ -165,6 +284,10 @@ class LocalDocumentRetriever:
             raise ValueError("Knowledge base archive contains 0 valid documents.")
 
         self.documents = docs
+        seen_urls = list(dict.fromkeys(d["url"] for d in docs if d.get("url")))
+        self.unique_url_count = len(seen_urls)
+        self.sample_urls = seen_urls[:3]
+        self.loaded_at = datetime.now(timezone.utc).isoformat()
         n_docs = max(1, len(docs))
         total_body_len = sum(d["body_len"] for d in docs)
         self._avg_body_len = max(1.0, total_body_len / n_docs)
@@ -220,6 +343,11 @@ class LocalDocumentRetriever:
             elif clean_phrase and clean_phrase in topic_lower:
                 score += 5.0
 
+            # Favor concise canonical topic matches over long unrelated task titles
+            if topic_set:
+                topic_coverage = len(set(base_terms) & topic_set) / len(topic_set)
+                score += topic_coverage * 4.0
+
             if score > 0.0:
                 scored.append((score, doc))
 
@@ -230,14 +358,14 @@ class LocalDocumentRetriever:
             if doc["url"] in seen_urls:
                 continue
             seen_urls.add(doc["url"])
-            clean_body = " ".join(doc["text"].split())
-            excerpt = clean_body[:450] + ("..." if len(clean_body) > 450 else "")
+            clean_body = _clean_document_text(doc["text"], doc["topic"])
+            excerpt = _extract_relevant_excerpt(clean_body, base_terms, max_chars=560)
             hits.append(
                 LocalDocumentHit(
                     document_id=doc["document_id"],
                     topic=doc["topic"],
                     url=doc["url"],
-                    text=doc["text"],
+                    text=clean_body,
                     excerpt=excerpt,
                     score=round(score, 4),
                 )

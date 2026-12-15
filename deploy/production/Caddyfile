@@ -1,0 +1,42 @@
+{
+    email {$NEXAQUERY_ACME_EMAIL:?NEXAQUERY_ACME_EMAIL must be set for ACME certificate issuance}
+    servers {
+        protocols h1 h2
+    }
+}
+
+http://{$NEXAQUERY_PUBLIC_DOMAIN:?NEXAQUERY_PUBLIC_DOMAIN must be set} {
+    redir https://{$NEXAQUERY_PUBLIC_DOMAIN}{uri} permanent
+}
+
+https://{$NEXAQUERY_PUBLIC_DOMAIN:?NEXAQUERY_PUBLIC_DOMAIN must be set} {
+    tls {
+        protocols tls1.2 tls1.3
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    request_body {
+        max_size 10MB
+    }
+
+    reverse_proxy nexaquery-ui:8501 {
+        transport http {
+            dial_timeout 5s
+            read_timeout 60s
+            write_timeout 60s
+        }
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

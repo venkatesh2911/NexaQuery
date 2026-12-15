@@ -1,4 +1,9 @@
-streamlit==1.54.0
-streamlit_chat==0.1.1
+streamlit==1.68.0
+pillow==13.0.0
+Authlib==1.9.11
+sqlglot==30.35.0
+cryptography==51.0.1
+PyJWT==2.15.1
+psycopg[binary]==3.3.10
 boto3==1.42.56
-PyYAML>=6.0.2
+PyYAML==6.0.5

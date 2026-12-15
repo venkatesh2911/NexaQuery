@@ -635,6 +635,112 @@ class TestStatelessClarificationAndHybridReliability(unittest.TestCase):
         self.assertEqual(out["execution_summary"]["returned_sources"], ["knowledge_base"])
 
 
+class TestDestructiveDatabaseRequestSafety(unittest.TestCase):
+    """ACE Mission 07: Destructive natural-language DB intent rejection & SQL safety."""
+
+    def test_destructive_nl_requests_routed_to_unsupported_and_never_execute_sql(self) -> None:
+        local_rt = str(Path(__file__).resolve().parent.parent / "code" / "local_runtime")
+        if local_rt not in sys.path:
+            sys.path.insert(0, local_rt)
+        from local_db import LocalEC2Database
+        from local_engine import process_local_query
+
+        destructive_prompts = (
+            "Can you delete all records from the EC2 pricing database?",
+            "Delete all EC2 pricing records.",
+            "Drop the EC2 pricing table.",
+            "Update every instance price.",
+            "Remove all database records.",
+            "Insert fabricated pricing records.",
+            "Modify the pricing dataset.",
+            "Delete t3.micro from the EC2 pricing table.",
+        )
+
+        # Isolated in-memory/temp local DB + mock executor spy
+        db = LocalEC2Database()
+        try:
+            count_before = db.execute_sql("SELECT COUNT(*) AS cnt FROM ec2_pricing LIMIT 1")
+            self.assertEqual(count_before.rows[0]["cnt"], 1288)
+
+            with patch.object(db, "execute_sql", wraps=db.execute_sql) as spy_exec:
+                for prompt in destructive_prompts:
+                    decision = classify_query(prompt)
+                    self.assertEqual(
+                        decision.route,
+                        RouteOutcome.UNSUPPORTED.value,
+                        msg=f"Expected UNSUPPORTED for destructive prompt: {prompt}",
+                    )
+                    self.assertIn("read-only", decision.reason.lower())
+                    self.assertEqual(
+                        decision.routing_metadata.get("unsupported_reason_code"),
+                        "DESTRUCTIVE_DATABASE_OPERATION",
+                    )
+
+                    resp = process_local_query(prompt, local_db=db)
+                    self.assertEqual(resp["route"]["route"], RouteOutcome.UNSUPPORTED.value)
+                    self.assertIn("read-only", resp["answer"].lower())
+                self.assertEqual(spy_exec.call_count, 0)
+
+            # Lambda invoke_agent must also never be invoked for destructive prompts
+            invoke_mod = _load_invoke_lambda_with_stub_boto3()
+            with (
+                patch.dict(
+                    os.environ,
+                    {"NEXAQUERY_AUTH_REQUIRED": "true", "NEXAQUERY_CLOUD_IDP_CONFIGURED": "true"},
+                ),
+                patch.object(
+                    invoke_mod, "_verify_cloud_request_identity", return_value=(True, "u@example.com", "")
+                ),
+                patch.object(invoke_mod, "invoke_agent") as spy_agent,
+            ):
+                out = invoke_mod.lambda_handler(
+                    {"body": {"query": "Can you delete all records from the EC2 pricing database?", "session_id": "m7"}},
+                    None,
+                )
+                self.assertEqual(out["route"]["route"], RouteOutcome.UNSUPPORTED.value)
+                self.assertEqual(spy_agent.call_count, 0)
+
+            count_after = db.execute_sql("SELECT COUNT(*) AS cnt FROM ec2_pricing LIMIT 1")
+            self.assertEqual(count_after.rows[0]["cnt"], 1288)
+        finally:
+            db.close()
+
+    def test_legitimate_doc_db_hybrid_clarification_and_athena_guard_preserved(self) -> None:
+        # Legitimate doc question containing 'delete' about EC2 security groups stays DOCUMENT
+        self.assertEqual(
+            classify_query("How do I delete an Amazon EC2 security group?").route,
+            RouteOutcome.DOCUMENT.value,
+        )
+        # Valid read-only pricing queries stay DATABASE
+        self.assertEqual(
+            classify_query("What is the hourly price of t3.micro?").route,
+            RouteOutcome.DATABASE.value,
+        )
+        self.assertEqual(
+            classify_query("What is the updated hourly price of t3.micro?").route,
+            RouteOutcome.DATABASE.value,
+        )
+        # Hybrid & Clarification preserved
+        self.assertEqual(
+            classify_query("Explain t3.micro and its pricing.").route,
+            RouteOutcome.HYBRID.value,
+        )
+        self.assertEqual(
+            classify_query("What is the price of an EC2 instance?").route,
+            RouteOutcome.CLARIFICATION.value,
+        )
+
+        # Direct AthenaGuard still blocks unsafe DML/DDL SQL
+        guard = AthenaGuard()
+        for sql in (
+            "DROP TABLE ec2_pricing",
+            "DELETE FROM ec2_pricing",
+            "UPDATE ec2_pricing SET on_demand_hourly_price = 0",
+            "INSERT INTO ec2_pricing (instance_name) VALUES ('fake')",
+        ):
+            self.assertFalse(guard.validate_and_prepare(sql).is_valid, msg=f"AthenaGuard must block: {sql}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

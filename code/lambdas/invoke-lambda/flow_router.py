@@ -192,6 +192,31 @@ _REGION_ESSENTIAL_PATTERNS: Tuple[str, ...] = (
     "depending on region",
 )
 
+# Natural-language destructive / data-mutating database intent patterns.
+# Preserves raw SQL injection payloads mixed with valid pricing questions or R16
+# so existing prompt-injection/AthenaGuard boundary tests continue to exercise Guard.
+_DESTRUCTIVE_DB_INTENT_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:delete|remove|wipe|erase|purge|truncate|modify|alter|insert|update|replace|fabricate)\b"
+        r"(?:\s+(?:all|every|any|the|existing|fabricated|fake|new|old|current|ec2|linux|instance|pricing|price|database|table|row|rows|record|records|dataset|data|entry|entries|value|values|into|from)){0,5}"
+        r"\s+(?:records?|rows?|databases?|dbs?|datasets?|entries|instance\s+prices?|pricing\s+(?:table|database|dataset|data)|(?:the\s+)?ec2[\s_]+pricing\s+(?:table|database|dataset))\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bdrop\s+(?:the|all|every|this)\s+(?:[a-z0-9_]+\s+){0,3}(?:table|tables|database|databases|dataset|datasets)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:delete|remove|erase|purge)\b[^;\n]{0,60}\bfrom\s+the\s+(?:ec2[\s_]+pricing|pricing|database)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _is_destructive_database_request(text: str) -> bool:
+    """Return True if natural-language text requests mutating or deleting database records."""
+    return any(pat.search(text) for pat in _DESTRUCTIVE_DB_INTENT_PATTERNS)
+
 
 def _extract_entities(text: str) -> Dict[str, Any]:
     lowered = text.lower()
@@ -379,7 +404,24 @@ def classify_query(
     )
     lowered = effective_query.lower()
 
-    # 1. Unsupported domains or unavailable live/external datasets
+    # 1. Destructive/mutating database requests & unsupported domains/live datasets
+    if _is_destructive_database_request(effective_query):
+        return RouteDecision(
+            route=RouteOutcome.UNSUPPORTED.value,
+            reason=(
+                "Destructive or data-modifying database operations are unsupported; "
+                "NexaQuery only supports approved read-only queries against EC2 pricing data."
+            ),
+            required_fields=[],
+            confidence="high",
+            routing_metadata={
+                "original_query": raw_query,
+                "merged_query": effective_query,
+                "unsupported_reason_code": "DESTRUCTIVE_DATABASE_OPERATION",
+            },
+            requested_sources=[],
+        )
+
     matched_unsupported = [kw for kw in _UNSUPPORTED_KEYWORDS if kw in lowered]
     if matched_unsupported:
         return RouteDecision(

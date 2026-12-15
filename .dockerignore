@@ -1,0 +1,32 @@
+# Exclude VCS, virtual environments, caches, tests, and local runtime secrets/state
+.git/
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+cdk.out/
+.models/
+
+# Exclude local secrets, credentials, logs, and mutable runtime state
+**/.auth_users.json
+**/.session_secret
+**/*.secret
+**/.env
+**/.env.*
+**/*.jsonl
+**/*.jsonl.lock
+**/*.log
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+
+# Exclude non-runtime directories and pricing staging/backups
+docs/
+deploy/
+tests/
+evaluation/*
+!evaluation/dataset_validator.py
+scripts/
+assets/data_query_data_source/ec2_pricing/backups/
+assets/data_query_data_source/ec2_pricing/staging/

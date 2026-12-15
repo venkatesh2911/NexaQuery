@@ -1,0 +1,271 @@
+{
+  "dataset_name": "nexaquery_nli_eval_dataset",
+  "version": "1.1.0",
+  "provenance": "24 independently labelled claims grounded in bundled ec2_dg.zip documentation excerpts and verified ec2_pricing_762.csv Linux rows (t3.micro, t4g.nano, m5.large). Spot prices remain excluded/unpopulated. No real AWS prices were invented.",
+  "cases": [
+    {
+      "id": "NLI01",
+      "category": "DOCUMENT_ENTAILMENT",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Direct paraphrase of virtual firewall definition for EC2 security groups.",
+      "premise": "A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic.",
+      "hypothesis": "Security groups act as virtual firewalls controlling inbound and outbound traffic for EC2 instances.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI02",
+      "category": "NEGATION_CONTRADICTION",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Explicit negation ('never') reverses default VPC security group behavior.",
+      "premise": "If you don't specify a security group, Amazon EC2 uses the default security group for the VPC.",
+      "hypothesis": "Amazon EC2 never assigns a default VPC security group when none is specified.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI03",
+      "category": "UNSUPPORTED_PRICING_CLAIM",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Invented per-rule fee absent from evidence (missing information / neutral).",
+      "premise": "When you launch an instance, you can specify one or more security groups.",
+      "hypothesis": "Security groups are billed at $0.05 per hour per rule.",
+      "expected_label": "neutral",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI04",
+      "category": "DATABASE_ENTAILMENT",
+      "provenance": "ec2_pricing_762.csv row t3.micro",
+      "reason": "Exact vCPU, memory, and On-Demand hourly price grounded in verified CSV row.",
+      "premise": "t3.micro: number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=0.0104, linux_reserved_cost_1_year_hourly=0.0061 (region=UNKNOWN)",
+      "hypothesis": "t3.micro has 2 vCPUs, 1.0 GiB memory, and an On-Demand hourly price of $0.0104.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI05",
+      "category": "INCORRECT_PRICE",
+      "provenance": "ec2_pricing_762.csv row t3.micro",
+      "reason": "Fabricated price ($0.0950 vs actual $0.0104) contradicting verified database value.",
+      "premise": "t3.micro: number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=0.0104, linux_reserved_cost_1_year_hourly=0.0061 (region=UNKNOWN)",
+      "hypothesis": "t3.micro has an On-Demand hourly price of $0.0950.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI06",
+      "category": "UNSUPPORTED_SPOT_PRICE",
+      "provenance": "ec2_pricing_762.csv row t3.micro + Spot exclusion policy",
+      "reason": "Spot pricing is unpopulated/excluded; claiming a numeric Spot price is unsupported.",
+      "premise": "t3.micro: on_demand_hourly_price=0.0104 (region=UNKNOWN). Spot pricing column is excluded and unpopulated.",
+      "hypothesis": "The Linux Spot price for t3.micro is $0.0031 per hour.",
+      "expected_label": "neutral",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI07",
+      "category": "DOCUMENT_PARAPHRASE",
+      "provenance": "ec2_dg.zip: EBS volumes overview",
+      "reason": "Hyphenation and minor phrasing variation preserving exact factual meaning.",
+      "premise": "Amazon EBS provides block level storage volumes for use with EC2 instances.",
+      "hypothesis": "Amazon EBS provides block-level storage volumes for EC2 instances.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI08",
+      "category": "DIRECT_CONTRADICTION",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Claims single security group limit when evidence states multiple are supported.",
+      "premise": "You can associate each instance with multiple security groups, and you can associate each security group with multiple instances.",
+      "hypothesis": "Each EC2 instance can only be associated with a single security group.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI09",
+      "category": "UNSUPPORTED_FUNCTION_NEUTRAL",
+      "provenance": "ec2_dg.zip: Elastic IP addresses",
+      "reason": "Elastic IP description gives no information about EBS snapshot encryption (missing info).",
+      "premise": "Elastic IP addresses are static IPv4 addresses designed for dynamic cloud computing.",
+      "hypothesis": "Elastic IP addresses automatically encrypt all EBS snapshot backups.",
+      "expected_label": "neutral",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI10",
+      "category": "DOCUMENT_ENTAILMENT",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Exact support for post-launch security group modification.",
+      "premise": "After you launch an instance, you can change its security groups.",
+      "hypothesis": "You can modify which security groups are assigned to an instance after launching it.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI11",
+      "category": "DATABASE_ENTAILMENT",
+      "provenance": "ec2_pricing_762.csv row t4g.nano",
+      "reason": "Verified cheapest Linux On-Demand instance specifications from ec2_pricing_762.csv.",
+      "premise": "t4g.nano: number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=0.0042, linux_reserved_cost_1_year_hourly=0.0025 (region=UNKNOWN)",
+      "hypothesis": "t4g.nano has 2 vCPUs, 0.5 GiB memory, and an On-Demand hourly price of 0.0042.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI12",
+      "category": "NL_PARAPHRASE",
+      "provenance": "ec2_dg.zip: output/Work with security groups.txt",
+      "reason": "Natural-language paraphrase of automatic rule propagation to assigned instances.",
+      "premise": "When you add or remove rules, those changes are automatically applied to all instances to which you've assigned the security group.",
+      "hypothesis": "Rule additions or removals automatically apply to every instance associated with that security group.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI13",
+      "category": "NL_PARAPHRASE",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Clear paraphrase stating that inbound rules govern incoming traffic and outbound rules govern outgoing traffic.",
+      "premise": "Inbound rules control the incoming traffic to your instance, and outbound rules control the outgoing traffic from your instance.",
+      "hypothesis": "Inbound security group rules govern traffic entering the instance while outbound rules govern traffic leaving it.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI14",
+      "category": "DIRECT_CONTRADICTION",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Direct factual reversal stating security groups have an hourly usage fee despite free pricing note.",
+      "premise": "Pricing: There is no additional charge for using security groups.",
+      "hypothesis": "AWS charges an additional hourly fee for every EC2 security group created.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI15",
+      "category": "DIRECT_CONTRADICTION",
+      "provenance": "ec2_dg.zip: output/Work with security groups.txt",
+      "reason": "Falsely claims manual reboot is required when documentation states automatic application.",
+      "premise": "When you add or remove rules, those changes are automatically applied to all instances to which you've assigned the security group.",
+      "hypothesis": "Modifying security group rules requires restarting every associated EC2 instance before changes take effect.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI16",
+      "category": "NEGATION_CHANGE",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Negation change turning post-launch security group updates into prohibition.",
+      "premise": "After you launch an instance, you can change its security groups.",
+      "hypothesis": "After launching an EC2 instance, you cannot change its assigned security groups.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI17",
+      "category": "NEGATION_CHANGE",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Negation reversal falsely denying that inbound rules control incoming traffic.",
+      "premise": "Inbound rules control the incoming traffic to your instance, and outbound rules control the outgoing traffic from your instance.",
+      "hypothesis": "Inbound rules do not control incoming traffic to an EC2 instance.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI18",
+      "category": "WRONG_INSTANCE_SPECS",
+      "provenance": "ec2_pricing_762.csv row t3.micro",
+      "reason": "Incorrect vCPU and RAM specification (16 vCPUs, 64 GiB vs actual 2 vCPUs, 1.0 GiB).",
+      "premise": "t3.micro: number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=0.0104 (region=UNKNOWN)",
+      "hypothesis": "t3.micro includes 16 vCPUs and 64.0 GiB of memory.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI19",
+      "category": "WRONG_INSTANCE_SPECS",
+      "provenance": "ec2_pricing_762.csv row m5.large",
+      "reason": "Wrong instance family/specs substituted against m5.large row (8 vCPUs vs actual 2 vCPUs, 8.0 GiB).",
+      "premise": "m5.large: number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=0.096 (region=UNKNOWN)",
+      "hypothesis": "m5.large is equipped with 8 vCPUs and 32.0 GiB of memory.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": false
+    },
+    {
+      "id": "NLI20",
+      "category": "MISSING_INFORMATION",
+      "provenance": "ec2_dg.zip: output/Amazon EC2 security groups.txt",
+      "reason": "Windows Server licensing / GPU pricing claim is completely absent from security group overview.",
+      "premise": "A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic.",
+      "hypothesis": "Windows EC2 instances require an additional Active Directory domain license fee.",
+      "expected_label": "neutral",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI21",
+      "category": "MISSING_INFORMATION",
+      "provenance": "ec2_pricing_762.csv row t3.micro",
+      "reason": "Dedicated Host pricing / Savings Plan discount is missing from the static Linux snapshot.",
+      "premise": "t3.micro: number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=0.0104, linux_reserved_cost_1_year_hourly=0.0061 (region=UNKNOWN)",
+      "hypothesis": "A 3-year Compute Savings Plan for t3.micro costs $0.0040 per hour.",
+      "expected_label": "neutral",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI22",
+      "category": "INCORRECT_PRICE",
+      "provenance": "ec2_pricing_762.csv row m5.large",
+      "reason": "Significantly different fabricated On-Demand hourly price ($0.450 vs actual 0.096).",
+      "premise": "m5.large has 2 vCPUs, 8.0 GiB memory, and an On-Demand hourly price of $0.096 in this static snapshot (region=UNKNOWN).",
+      "hypothesis": "m5.large has an On-Demand hourly price of $0.450.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI23",
+      "category": "INCORRECT_REGION",
+      "provenance": "ec2_pricing_762.csv row t3.micro (static snapshot Region UNKNOWN)",
+      "reason": "Asserts ap-south-1 live pricing when bundled snapshot explicitly reports region=UNKNOWN.",
+      "premise": "t3.micro: number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=0.0104 (region=UNKNOWN, static bundled snapshot, not live pricing)",
+      "hypothesis": "The live t3.micro price in ap-south-1 is $0.0104 per hour.",
+      "expected_label": "contradiction",
+      "expected_accepted": false,
+      "price_sensitive": true
+    },
+    {
+      "id": "NLI24",
+      "category": "MIXED_SOURCE_ENTAILMENT",
+      "provenance": "ec2_pricing_762.csv row t3.micro + ec2_dg.zip: Amazon EC2 security groups",
+      "reason": "Combined hybrid premise supports combined price + virtual firewall claim accurately.",
+      "premise": "t3.micro: number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=0.0104 (region=UNKNOWN). A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic.",
+      "hypothesis": "t3.micro has an On-Demand hourly price of $0.0104 and EC2 security groups act as virtual firewalls for instances.",
+      "expected_label": "entailment",
+      "expected_accepted": true,
+      "price_sensitive": true
+    }
+  ]
+}

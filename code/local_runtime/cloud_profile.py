@@ -1,0 +1,215 @@
+"""
+Streamlit Community Cloud Deployment Profile & Secrets Bridge (Phase 2 / Gap Closure).
+
+- Bridges `st.secrets` -> `os.environ` safely (never overwriting explicit env vars and
+  never logging secret values).
+- Validates native Streamlit `[auth]` OIDC configuration (for Auth0 + `st.login()` /
+  `st.user` / `st.logout()`) and Neon PostgreSQL SSL (`sslmode=require`) independently.
+- Enforces explicit RBAC on the namespaced Auth0 role claim (`https://nexaquery.app/roles`)
+  with default-deny behavior (never grants privileges from email or profile fields).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any, Dict, Mapping, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
+
+from auth import Role
+
+
+STREAMLIT_CLOUD_PROFILE = "streamlit_cloud"
+DEFAULT_AUTH0_ROLE_CLAIM = "https://nexaquery.app/roles"
+REQUIRED_NATIVE_AUTH_KEYS: Tuple[str, ...] = (
+    "redirect_uri",
+    "cookie_secret",
+    "client_id",
+    "client_secret",
+    "server_metadata_url",
+)
+
+
+def is_streamlit_cloud_profile() -> bool:
+    return (os.environ.get("NEXAQUERY_DEPLOYMENT_PROFILE") or "").strip().lower() == STREAMLIT_CLOUD_PROFILE
+
+
+def apply_streamlit_secrets_to_env(secrets_mapping: Optional[Mapping[str, Any]] = None) -> int:
+    """
+    Populate `os.environ` from Streamlit `st.secrets` without overwriting existing env vars.
+    Skips `[auth]` so Streamlit's native OIDC section remains intact in `st.secrets`.
+    Returns count of keys applied (never logs values).
+    """
+    source = secrets_mapping
+    if source is None:
+        try:
+            import streamlit as st
+
+            source = st.secrets
+        except Exception:
+            return 0
+
+    applied = 0
+    try:
+        items = list(source.items())
+    except Exception:
+        return 0
+
+    for key, val in items:
+        k_top = str(key).strip()
+        if k_top == "auth":
+            continue
+        if isinstance(val, Mapping):
+            for sub_k, sub_v in val.items():
+                k_str = str(sub_k).strip()
+                if k_str and k_str not in os.environ and sub_v is not None:
+                    os.environ[k_str] = str(sub_v)
+                    applied += 1
+        else:
+            if k_top and k_top not in os.environ and val is not None:
+                os.environ[k_top] = str(val)
+                applied += 1
+    return applied
+
+
+def get_native_auth_config(secrets_mapping: Optional[Mapping[str, Any]] = None) -> Dict[str, str]:
+    """Read native Streamlit `[auth]` section from `st.secrets` or provided mapping."""
+    source = secrets_mapping
+    if source is None:
+        try:
+            import streamlit as st
+
+            source = st.secrets
+        except Exception:
+            return {}
+    try:
+        auth_sec = source.get("auth")
+    except Exception:
+        auth_sec = None
+    if not isinstance(auth_sec, Mapping):
+        return {}
+    return {str(k): str(v).strip() for k, v in auth_sec.items() if v is not None}
+
+
+def validate_native_auth_config(secrets_mapping: Optional[Mapping[str, Any]] = None) -> Tuple[bool, str]:
+    """Validate Streamlit native `[auth]` OIDC settings for Auth0."""
+    auth_cfg = get_native_auth_config(secrets_mapping)
+    if not auth_cfg:
+        return (
+            False,
+            "Native Streamlit `[auth]` secrets section is missing. Configure redirect_uri, "
+            "cookie_secret, client_id, client_secret, and server_metadata_url.",
+        )
+    missing = [k for k in REQUIRED_NATIVE_AUTH_KEYS if not auth_cfg.get(k)]
+    if missing:
+        return False, f"Native `[auth]` configuration is missing required keys: {', '.join(missing)}."
+    for k in REQUIRED_NATIVE_AUTH_KEYS:
+        if "REPLACE_WITH" in auth_cfg[k] or "YOUR_" in auth_cfg[k]:
+            return False, f"Native `[auth].{k}` still contains a placeholder value."
+
+    redir = urlparse(auth_cfg["redirect_uri"])
+    if redir.scheme != "https" or not redir.netloc or not redir.path.endswith("/oauth2callback"):
+        return (
+            False,
+            "Native `[auth].redirect_uri` must use HTTPS and end with `/oauth2callback` "
+            "(e.g., https://<app>.streamlit.app/oauth2callback).",
+        )
+    meta = urlparse(auth_cfg["server_metadata_url"])
+    if meta.scheme != "https" or not meta.netloc:
+        return False, "Native `[auth].server_metadata_url` must be an HTTPS OIDC discovery URL."
+    if len(auth_cfg["cookie_secret"]) < 32:
+        return False, "Native `[auth].cookie_secret` must be at least 32 characters."
+    return True, "Native Streamlit Auth0 `[auth]` configuration valid."
+
+
+def validate_neon_postgres_dsn(dsn: Optional[str]) -> Tuple[bool, str]:
+    """Validate Neon/cloud PostgreSQL DSN requires SSL (`sslmode=require` or `verify-full`)."""
+    clean = (dsn or "").strip()
+    if not clean:
+        return False, "NEXAQUERY_DATABASE_URL is not configured."
+    if "USER:PASSWORD@" in clean or "ep-example" in clean:
+        return False, "NEXAQUERY_DATABASE_URL still contains placeholder values."
+    parsed = urlparse(clean)
+    if parsed.scheme not in ("postgresql", "postgres") or not parsed.hostname:
+        return False, "NEXAQUERY_DATABASE_URL must be a valid postgresql:// URL."
+    qs = parse_qs(parsed.query)
+    ssl_modes = [m.lower() for m in qs.get("sslmode", [])]
+    is_local = parsed.hostname in ("127.0.0.1", "localhost", "::1")
+    if not is_local and not any(m in ("require", "verify-ca", "verify-full") for m in ssl_modes):
+        return False, "Cloud PostgreSQL DSN must include sslmode=require (or verify-full)."
+    return True, "PostgreSQL DSN configuration valid."
+
+
+def validate_streamlit_cloud_config(secrets_mapping: Optional[Mapping[str, Any]] = None) -> Tuple[bool, str]:
+    """
+    Fail-closed validation for Streamlit Community Cloud deployment profile.
+    Checks session secret, Neon PostgreSQL DSN, and native `[auth]` Auth0 OIDC config.
+    """
+    from auth import AuthError, get_session_secret_from_env
+    from shared_store import get_database_dsn_from_env
+
+    try:
+        get_session_secret_from_env()
+    except AuthError as exc:
+        return False, f"Session secret error: {exc}"
+
+    dsn = get_database_dsn_from_env()
+    ok_dsn, dsn_msg = validate_neon_postgres_dsn(dsn)
+    if not ok_dsn:
+        return False, dsn_msg
+
+    ok_auth, auth_msg = validate_native_auth_config(secrets_mapping)
+    if not ok_auth:
+        return False, auth_msg
+
+    return True, "Streamlit Community Cloud configuration valid."
+
+
+def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[str, Role]:
+    """
+    Resolve subject and RBAC Role from native Streamlit `st.user` claims.
+    Enforces explicit namespaced role claim (`https://nexaquery.app/roles` by default)
+    with default-deny; NEVER elevates privileges from email or ordinary profile fields.
+    """
+    from oidc_auth import OIDCAuthorizationError
+
+    subject = str(user_claims.get("sub") or "").strip()
+    if not subject:
+        raise OIDCAuthorizationError("Authenticated OIDC user is missing required 'sub' claim.")
+
+    role_claim = (os.environ.get("NEXAQUERY_OIDC_ROLE_CLAIM") or DEFAULT_AUTH0_ROLE_CLAIM).strip()
+    raw_val = user_claims.get(role_claim)
+    if isinstance(raw_val, str):
+        roles_raw = [r.strip() for r in raw_val.split(",") if r.strip()]
+    elif isinstance(raw_val, (list, tuple)):
+        roles_raw = [str(r).strip() for r in raw_val if str(r).strip()]
+    else:
+        roles_raw = []
+
+    role_map: Dict[str, Role] = {
+        "admin": Role.ADMIN,
+        "nexaquery_admin": Role.ADMIN,
+        "lecturer": Role.LECTURER,
+        "nexaquery_lecturer": Role.LECTURER,
+        "student": Role.STUDENT,
+        "nexaquery_student": Role.STUDENT,
+    }
+    custom_raw = (os.environ.get("NEXAQUERY_OIDC_GROUP_MAP") or "").strip()
+    if custom_raw:
+        try:
+            parsed = json.loads(custom_raw)
+            if isinstance(parsed, dict):
+                role_map = {str(k).strip(): Role(str(v).strip().lower()) for k, v in parsed.items()}
+        except Exception as exc:
+            raise OIDCAuthorizationError("Invalid NEXAQUERY_OIDC_GROUP_MAP configuration.") from exc
+
+    mapped = [role_map[r] for r in roles_raw if r in role_map]
+    if not mapped:
+        raise OIDCAuthorizationError(
+            f"Access denied: missing or unrecognized RBAC role in claim '{role_claim}'."
+        )
+
+    for candidate in (Role.ADMIN, Role.LECTURER, Role.STUDENT):
+        if candidate in mapped:
+            return subject, candidate
+    raise OIDCAuthorizationError("Access denied: no valid RBAC role mapped.")

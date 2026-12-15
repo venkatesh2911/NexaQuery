@@ -1,0 +1,42 @@
+{
+    auto_https disable_redirects
+    default_sni {$NEXAQUERY_STAGING_HOST:127.0.0.1}
+}
+
+:80 {
+    redir https://{$NEXAQUERY_STAGING_HOST:127.0.0.1}:{$NEXAQUERY_HTTPS_PORT:8443}{uri} permanent
+}
+
+https://{$NEXAQUERY_STAGING_HOST:127.0.0.1}, https://localhost {
+    # Local staging self-signed internal CA.
+    # For a real public domain, remove `internal` and use ACME / trusted certificates.
+    tls internal {
+        protocols tls1.2 tls1.3
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    request_body {
+        max_size 10MB
+    }
+
+    reverse_proxy nexaquery-ui:8501 {
+        transport http {
+            dial_timeout 5s
+            read_timeout 60s
+            write_timeout 60s
+        }
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

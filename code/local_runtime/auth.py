@@ -175,26 +175,63 @@ def _validate_secret_bytes(secret: bytes) -> bytes:
     return secret
 
 
-def verify_cloud_identity() -> tuple[bool, Optional[str], str]:
+def verify_cloud_identity(id_token: Optional[str] = None) -> tuple[bool, Optional[str], str]:
     """
-    Placeholder for future cloud IdP (e.g., Cognito/OIDC) verification.
-    Always fails closed in this local repository because no real IdP is integrated.
+    Verify cloud IdP (OIDC / AWS Cognito) identity when configured.
+    Always fails closed when OIDC is unconfigured, token is missing, or validation fails.
     """
-    return (
-        False,
-        None,
-        "Cloud identity-provider verification is not implemented in this environment (failing closed).",
-    )
+    idp_raw = (os.environ.get("NEXAQUERY_CLOUD_IDP_CONFIGURED") or "false").strip().lower()
+    oidc_issuer = (os.environ.get("NEXAQUERY_OIDC_ISSUER") or "").strip()
+    oidc_client = (os.environ.get("NEXAQUERY_OIDC_CLIENT_ID") or "").strip()
+    if idp_raw not in ("true", "1", "yes", "on") or not oidc_issuer or not oidc_client:
+        return (
+            False,
+            None,
+            "Cloud identity-provider verification is not implemented in this environment (failing closed).",
+        )
+    if not id_token or not str(id_token).strip():
+        return (
+            False,
+            None,
+            "Cloud identity token is missing (failing closed).",
+        )
+    try:
+        from oidc_auth import OIDCClient, OIDCConfig, OIDCError
+
+        cfg = OIDCConfig.from_env()
+        client = OIDCClient(cfg)
+        ident = client.validate_id_token(str(id_token).strip(), expected_nonce=None)
+        return True, f"{ident.subject}:{ident.role.value}", "Cloud OIDC identity verified."
+    except OIDCError as exc:
+        return False, None, f"Cloud OIDC verification failed ({type(exc).__name__})."
 
 
 def get_session_secret_from_env() -> bytes:
-    """Load and validate NEXAQUERY_SESSION_SECRET from environment."""
+    """Load and validate NEXAQUERY_SESSION_SECRET or NEXAQUERY_SESSION_SECRET_FILE."""
     secret = os.environ.get("NEXAQUERY_SESSION_SECRET")
-    if not isinstance(secret, str):
-        raise AuthConfigError(
-            f"NEXAQUERY_SESSION_SECRET must be configured with at least {MIN_SECRET_LENGTH} characters."
-        )
-    return _validate_secret_bytes(secret.strip().encode("utf-8"))
+    if isinstance(secret, str) and secret.strip():
+        return _validate_secret_bytes(secret.strip().encode("utf-8"))
+
+    secret_file = os.environ.get("NEXAQUERY_SESSION_SECRET_FILE")
+    if isinstance(secret_file, str) and secret_file.strip():
+        path = Path(secret_file.strip())
+        try:
+            if not path.is_file():
+                raise AuthConfigError(
+                    "Configured NEXAQUERY_SESSION_SECRET_FILE does not exist or is not a file."
+                )
+            file_secret = path.read_text(encoding="utf-8").strip()
+        except AuthConfigError:
+            raise
+        except OSError as exc:
+            raise AuthConfigError(
+                f"Unable to read NEXAQUERY_SESSION_SECRET_FILE ({type(exc).__name__})."
+            ) from exc
+        return _validate_secret_bytes(file_secret.encode("utf-8"))
+
+    raise AuthConfigError(
+        f"NEXAQUERY_SESSION_SECRET must be configured with at least {MIN_SECRET_LENGTH} characters."
+    )
 
 
 def hash_password(password: str) -> str:
@@ -297,13 +334,14 @@ class AuthService:
         session_secret: Optional[bytes] = None,
         session_ttl_seconds: int = DEFAULT_SESSION_TTL_SECONDS,
         users_file: Optional[Path] = None,
+        shared_store: Optional[Any] = None,
     ) -> None:
         workers_raw = os.environ.get("NEXAQUERY_WORKERS") or os.environ.get("WEB_CONCURRENCY") or "1"
         try:
             workers = int(workers_raw)
         except ValueError:
             raise AuthConfigError("Invalid worker count configuration.")
-        if workers > 1:
+        if workers > 1 and shared_store is None:
             raise AuthConfigError(
                 "In-memory process-local session store supports single-process deployment only (workers=1)."
             )
@@ -314,6 +352,8 @@ class AuthService:
         self._secret = _validate_secret_bytes(bytes(secret))
         self._ttl = max(1, int(session_ttl_seconds))
         self._lock = threading.RLock()
+        self._users_file: Optional[Path] = Path(users_file) if users_file is not None else None
+        self._shared_store = shared_store
         self._users: Dict[str, UserRecord] = {}
         self._sessions: Dict[str, AuthSession] = {}
         self._failed_attempts: Dict[str, list[float]] = {}
@@ -502,6 +542,15 @@ class AuthService:
 
         if user is None or not user.active or not verify_password(password, user.password_hash):
             with self._lock:
+                if len(self._failed_attempts) >= 10000:
+                    self._failed_attempts = {
+                        u: [t for t in ts_list if now - t <= LOGIN_LOCKOUT_SECONDS]
+                        for u, ts_list in self._failed_attempts.items()
+                        if any(now - t <= LOGIN_LOCKOUT_SECONDS for t in ts_list)
+                    }
+                    self._locked_until = {
+                        u: until for u, until in self._locked_until.items() if now < until
+                    }
                 recent = [
                     ts
                     for ts in self._failed_attempts.get(clean_name, [])
@@ -527,6 +576,14 @@ class AuthService:
             prev_failed = self._failed_attempts.pop(clean_name, None)
             prev_locked = self._locked_until.pop(clean_name, None)
             self._sessions[sid] = sess
+            if self._shared_store is not None:
+                self._shared_store.save_session(
+                    session_id=sid,
+                    username=user.username,
+                    role=user.role.value,
+                    issued_at=sess.issued_at,
+                    expires_at=sess.expires_at,
+                )
             try:
                 get_audit_trail().record_event(
                     "auth.login", "success", actor=user.username, role=user.role.value
@@ -541,6 +598,32 @@ class AuthService:
         _auth_logger.info("login_success", extra={"event": "auth.login_success", "role": user.role.value})
         return self._sign_session_id(sid)
 
+    def issue_external_session(self, username: str, role: Role) -> str:
+        """Issue a server-side signed session after external OIDC verification."""
+        clean_name = str(username or "").strip()
+        if not clean_name:
+            raise AuthenticationError("External identity subject is empty.")
+        now = time.time()
+        sid = secrets.token_urlsafe(32)
+        sess = AuthSession(
+            session_id=sid,
+            username=clean_name,
+            role=role,
+            issued_at=now,
+            expires_at=now + self._ttl,
+        )
+        with self._lock:
+            self._sessions[sid] = sess
+            if self._shared_store is not None:
+                self._shared_store.save_session(
+                    session_id=sid,
+                    username=clean_name,
+                    role=role.value,
+                    issued_at=sess.issued_at,
+                    expires_at=sess.expires_at,
+                )
+        return self._sign_session_id(sid)
+
     def validate_session(self, token: Optional[str]) -> AuthSession:
         """
         Verify token signature, server-side session presence, and expiration.
@@ -551,11 +634,26 @@ class AuthService:
         if sid is None:
             raise AuthenticationError("Authentication required: invalid or missing session token.")
         with self._lock:
-            sess = self._sessions.get(sid)
-            if sess is None:
-                raise AuthenticationError("Session not found or logged out.")
+            if self._shared_store is not None:
+                rec = self._shared_store.get_session(sid)
+                if rec is None or rec.get("revoked"):
+                    self._sessions.pop(sid, None)
+                    raise AuthenticationError("Session not found or logged out.")
+                sess = AuthSession(
+                    session_id=rec["session_id"],
+                    username=rec["username"],
+                    role=Role(rec["role"]),
+                    issued_at=rec["issued_at"],
+                    expires_at=rec["expires_at"],
+                )
+            else:
+                sess = self._sessions.get(sid)
+                if sess is None:
+                    raise AuthenticationError("Session not found or logged out.")
             if time.time() >= sess.expires_at:
                 self._sessions.pop(sid, None)
+                if self._shared_store is not None:
+                    self._shared_store.revoke_session(sid)
                 trail = get_audit_trail()
                 try:
                     trail.record_event(
@@ -587,8 +685,19 @@ class AuthService:
             return LogoutResult(revoked=False, audited=True)
         with self._lock:
             removed = self._sessions.pop(sid, None)
-            if removed is None:
+            revoked_shared = (
+                self._shared_store.revoke_session(sid) if self._shared_store is not None else False
+            )
+            if removed is None and not revoked_shared:
                 return LogoutResult(revoked=False, audited=True)
+            if removed is None:
+                removed = AuthSession(
+                    session_id=sid,
+                    username="shared_session",
+                    role=Role.STUDENT,
+                    issued_at=0.0,
+                    expires_at=0.0,
+                )
             trail = get_audit_trail()
             try:
                 trail.record_event(
@@ -636,10 +745,46 @@ class AuthService:
             )
         return sess
 
+    def _load_persisted_user_roles(self) -> Optional[Dict[str, str]]:
+        """
+        Safely read roles from the persisted users JSON file.
+        Returns None (fail closed) if missing, unreadable, invalid UTF-8,
+        malformed JSON, or containing invalid user/role entries.
+        """
+        if self._users_file is None:
+            return None
+        try:
+            if not self._users_file.is_file():
+                return None
+            raw_text = self._users_file.read_text(encoding="utf-8")
+            data = json.loads(raw_text)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(data, list):
+            return None
+        roles: Dict[str, str] = {}
+        for entry in data:
+            if not isinstance(entry, dict):
+                return None
+            uname = str(entry.get("username") or "").strip()
+            phash = str(entry.get("password_hash") or "").strip()
+            if not uname or len(uname) > 64 or not phash.startswith("scrypt$"):
+                return None
+            try:
+                role = Role(str(entry.get("role") or "").strip().lower())
+            except ValueError:
+                return None
+            if uname in roles:
+                return None
+            roles[uname] = role.value
+        return roles
+
     def verify_auth_recovery_incident(self, incident: Dict[str, Any]) -> bool:
         """
         Genuine application-level verifier for auth_consistency incidents.
-        Verifies actual in-memory user/role/session state without exposing secrets.
+        Verifies both in-memory user/role/session state AND persisted users_file
+        (when configured) without exposing secrets. Fails closed on missing,
+        malformed, unreadable, or invalid-UTF-8 user files.
         """
         if not isinstance(incident, dict) or incident.get("incident_type") != "auth_consistency":
             return False
@@ -651,13 +796,25 @@ class AuthService:
 
         now = time.time()
         with self._lock:
+            persisted_roles: Optional[Dict[str, str]] = None
+            if self._users_file is not None:
+                persisted_roles = self._load_persisted_user_roles()
+                if persisted_roles is None:
+                    return False
+
             user_sessions = [s for s in self._sessions.values() if s.username == target_user]
             if op == "auth.register_user.rollback":
-                return target_user not in self._users and len(user_sessions) == 0
+                if target_user in self._users or len(user_sessions) != 0:
+                    return False
+                if persisted_roles is not None and target_user in persisted_roles:
+                    return False
+                return True
             if op == "auth.update_user_role.rollback":
                 expected_role = expected.get("expected_role")
                 rec = self._users.get(target_user)
                 if rec is None or rec.role.value != expected_role:
+                    return False
+                if persisted_roles is not None and persisted_roles.get(target_user) != expected_role:
                     return False
                 # No active (unexpired) session may hold an outdated/mismatched role
                 for s in user_sessions:
@@ -679,7 +836,10 @@ def get_auth_service() -> AuthService:
             if _AUTH_SERVICE is None:
                 users_env = os.environ.get("NEXAQUERY_AUTH_USERS_FILE")
                 users_path = Path(users_env.strip()) if users_env and users_env.strip() else None
-                _AUTH_SERVICE = AuthService(users_file=users_path)
+                from shared_store import create_shared_store_from_env
+
+                shared = create_shared_store_from_env()
+                _AUTH_SERVICE = AuthService(users_file=users_path, shared_store=shared)
     return _AUTH_SERVICE
 
 

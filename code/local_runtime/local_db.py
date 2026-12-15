@@ -10,8 +10,13 @@ misrepresented as free pricing), and labels the backend as LOCAL_SQLITE.
 from __future__ import annotations
 
 import csv
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
 import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -57,6 +62,64 @@ REQUIRED_CSV_COLUMNS: frozenset[str] = frozenset(
 DEFAULT_PRICING_CSV_PATH = (
     ROOT_DIR / "assets" / "data_query_data_source" / "ec2_pricing" / "ec2_pricing_762.csv"
 )
+DEFAULT_ACTIVE_PRICING_CSV_PATH = (
+    ROOT_DIR / "assets" / "data_query_data_source" / "ec2_pricing" / "ec2_pricing_refreshed.csv"
+)
+DEFAULT_ACTIVE_MANIFEST_PATH = (
+    ROOT_DIR / "assets" / "data_query_data_source" / "ec2_pricing" / "active_manifest.json"
+)
+
+
+def _file_sha256_prefixed(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return f"sha256:{h.hexdigest()}"
+
+
+def resolve_active_pricing_source(
+    active_csv_path: Optional[Path] = None,
+    active_manifest_path: Optional[Path] = None,
+    fallback_csv_path: Optional[Path] = None,
+) -> Tuple[Path, Optional[Dict[str, Any]], Optional[str]]:
+    """
+    Resolve which validated EC2 pricing CSV LocalEC2Database should load.
+    Checks explicit env override or verified active_manifest.json checksum;
+    falls back cleanly to bundled ec2_pricing_762.csv if unavailable or invalid.
+    """
+    fallback = fallback_csv_path or DEFAULT_PRICING_CSV_PATH
+    env_override = os.environ.get("NEXAQUERY_PRICING_CSV_PATH", "").strip()
+    if env_override:
+        cand = Path(env_override)
+        if cand.is_file():
+            return cand, None, None
+        return fallback, None, "Configured NEXAQUERY_PRICING_CSV_PATH was not found; fell back to bundled snapshot."
+
+    act_csv = active_csv_path or DEFAULT_ACTIVE_PRICING_CSV_PATH
+    act_man = active_manifest_path or DEFAULT_ACTIVE_MANIFEST_PATH
+    if act_csv.is_file() and act_man.is_file():
+        try:
+            manifest = json.loads(act_man.read_text(encoding="utf-8"))
+            if isinstance(manifest, dict) and manifest.get("checksum"):
+                reg = str(manifest.get("region") or "").strip().lower()
+                src_urls = manifest.get("source_urls") if isinstance(manifest.get("source_urls"), dict) else {}
+                offer_url = str(src_urls.get("offer_json") or "").lower()
+                pub = manifest.get("source_publisher")
+                if (
+                    manifest.get("schema_version") == "1.0.0"
+                    and pub == "Amazon Web Services"
+                    and reg
+                    and offer_url.startswith("https://pricing.us-east-1.amazonaws.com/")
+                    and f"/{reg}/index.json" in offer_url
+                    and _file_sha256_prefixed(act_csv) == manifest.get("checksum")
+                    and manifest.get("validation_status") in ("VALID", "VALID_WITH_WARNINGS")
+                ):
+                    return act_csv, manifest, None
+            return fallback, None, "Active refreshed pricing manifest failed region/source/checksum verification; fell back to bundled snapshot."
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return fallback, None, "Active refreshed pricing manifest could not be read; fell back to bundled snapshot."
+    return fallback, None, None
 
 # Verified local columns ONLY: `linux_spot_minimum_cost_hourly` is intentionally
 # excluded because all 1,056 values are 0.0 (unpopulated/unverified, not free).
@@ -77,6 +140,21 @@ _FORBIDDEN_SQLITE_PATTERN = re.compile(
     r"\b(sqlite_master|sqlite_schema|sqlite_temp_master|pragma|attach|detach|load_extension)\b",
     re.IGNORECASE,
 )
+
+
+def format_sql_price_cell(col: str, val: Any) -> str:
+    """Format a SQLite cell value while keeping SQL NULL distinct from $0 or '$None'."""
+    col_lower = str(col or "").lower()
+    is_price_col = "price" in col_lower or "hourly" in col_lower
+    if val is None:
+        if "reserved" in col_lower:
+            return "Reserved pricing unavailable in source"
+        if is_price_col:
+            return "Pricing unavailable in source"
+        return "Unavailable in source"
+    if is_price_col:
+        return f"${val}"
+    return f"{val}"
 
 
 def build_local_athena_guard(max_limit: int = 100) -> AthenaGuard:
@@ -101,6 +179,9 @@ class LocalSQLResult:
     error_message: Optional[str] = None
     truncated: bool = False
     returned_row_count: int = 0
+    pricing_region: str = "UNKNOWN"
+    pricing_location: str = "UNKNOWN"
+    dataset_name: str = "ec2_pricing_762.csv"
 
 
 def generate_local_sql(query: str) -> Optional[str]:
@@ -236,13 +317,37 @@ class LocalEC2Database:
 
     def __init__(
         self,
-        csv_path: Path = DEFAULT_PRICING_CSV_PATH,
+        csv_path: Optional[Path] = None,
         guard: Optional[AthenaGuard] = None,
+        active_csv_path: Optional[Path] = None,
+        active_manifest_path: Optional[Path] = None,
     ) -> None:
-        self.csv_path = csv_path
+        if csv_path is not None:
+            self.csv_path = csv_path
+            self.active_manifest: Optional[Dict[str, Any]] = None
+            self.fallback_note: Optional[str] = None
+        else:
+            resolved_path, manifest, fb_note = resolve_active_pricing_source(
+                active_csv_path=active_csv_path,
+                active_manifest_path=active_manifest_path,
+            )
+            self.csv_path = resolved_path
+            self.active_manifest = manifest
+            self.fallback_note = fb_note
+        self.dataset_name: str = self.csv_path.name
+        if self.active_manifest is not None:
+            self.pricing_region: str = str(self.active_manifest.get("region") or "UNKNOWN")
+            self.pricing_location: str = str(self.active_manifest.get("pricing_location") or "UNKNOWN")
+        else:
+            self.pricing_region = "UNKNOWN"
+            self.pricing_location = "UNKNOWN"
         self.guard = guard or build_local_athena_guard()
         self.row_count: int = 0
         self.zero_spot_rows: int = 0
+        self.unpopulated_spot_rows: int = 0
+        self.duplicate_instance_names: int = 0
+        self.loaded_at: str = "UNKNOWN"
+        self.schema_status: str = "UNKNOWN"
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -266,7 +371,7 @@ class LocalEC2Database:
                 instance_storage_type_and_capacity TEXT NOT NULL,
                 network_performance TEXT NOT NULL,
                 on_demand_hourly_price REAL NOT NULL,
-                linux_reserved_cost_1_year_hourly REAL NOT NULL
+                linux_reserved_cost_1_year_hourly REAL
             )
             """
         )
@@ -281,9 +386,16 @@ class LocalEC2Database:
             batch: List[Tuple[Any, ...]] = []
             for row_num, row in enumerate(reader, start=2):
                 try:
-                    spot_val = float((row.get("Linux_Spot_Minimum_Cost_Hourly") or "0").strip())
-                    if spot_val == 0.0:
-                        self.zero_spot_rows += 1
+                    raw_spot = (row.get("Linux_Spot_Minimum_Cost_Hourly") or "").strip()
+                    if not raw_spot:
+                        self.unpopulated_spot_rows += 1
+                    else:
+                        spot_val = float(raw_spot)
+                        if spot_val == 0.0:
+                            self.zero_spot_rows += 1
+                            self.unpopulated_spot_rows += 1
+                    raw_res = (row.get("Linux_Reserved_Cost_1_Year_Hourly") or "").strip()
+                    res_val = float(raw_res) if raw_res else None
                     batch.append(
                         (
                             row["Instance_Name_Alias"].strip(),
@@ -293,7 +405,7 @@ class LocalEC2Database:
                             row["Instance_Storage_Type_and_Capacity"].strip(),
                             row["Network_Performance"].strip(),
                             float(row["On_Demand_hourly_price"].strip()),
-                            float(row["Linux_Reserved_Cost_1_Year_Hourly"].strip()),
+                            res_val,
                         )
                     )
                 except (KeyError, TypeError, ValueError) as exc:
@@ -302,10 +414,16 @@ class LocalEC2Database:
                     ) from exc
             if not batch:
                 raise ValueError("Pricing CSV contains 0 data rows.")
+            instance_counts = Counter(row_vals[1].lower() for row_vals in batch)
+            self.duplicate_instance_names = sum(
+                1 for cnt in instance_counts.values() if cnt > 1
+            )
             self._conn.executemany(
                 "INSERT INTO ec2_pricing VALUES (?, ?, ?, ?, ?, ?, ?, ?)", batch
             )
             self.row_count = len(batch)
+            self.schema_status = "VALID"
+            self.loaded_at = datetime.now(timezone.utc).isoformat()
         self._conn.commit()
         # Enforce SQLite read-only mode after initial load
         self._conn.execute("PRAGMA query_only = ON")
@@ -440,17 +558,15 @@ class LocalEC2Database:
                 returned_information="",
                 truncated=False,
                 returned_row_count=0,
+                pricing_region=self.pricing_region,
+                pricing_location=self.pricing_location,
+                dataset_name=self.dataset_name,
             )
 
-        formatted_lines = []
-        for r in rows:
-            parts = []
-            for k, v in r.items():
-                if "price" in k or "hourly" in k:
-                    parts.append(f"{k}=${v}")
-                else:
-                    parts.append(f"{k}={v}")
-            formatted_lines.append(", ".join(parts))
+        formatted_lines = [
+            ", ".join(f"{k}={format_sql_price_cell(k, v)}" for k, v in r.items())
+            for r in rows
+        ]
 
         if truncated:
             formatted_lines.append(
@@ -464,5 +580,8 @@ class LocalEC2Database:
             returned_information="\n".join(formatted_lines),
             truncated=truncated,
             returned_row_count=len(rows),
+            pricing_region=self.pricing_region,
+            pricing_location=self.pricing_location,
+            dataset_name=self.dataset_name,
         )
 

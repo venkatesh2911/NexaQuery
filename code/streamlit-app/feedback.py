@@ -97,7 +97,7 @@ def _locked_feedback_file(target: Path, timeout_seconds: float = 10.0) -> Iterat
                     except OSError:
                         if time.monotonic() >= deadline:
                             raise TimeoutError(
-                                f"Timed out waiting for lock on {lock_path}"
+                                f"Timed out waiting for lock on {lock_path.name}"
                             )
                         time.sleep(0.01)
                 try:
@@ -132,19 +132,25 @@ class FeedbackRecord:
     comment: str = ""
     review_status: str = "pending_review"
     reviewer_notes: str = ""
+    sql_query: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 
 def _load_feedback_unlocked(target: Path) -> Tuple[List[FeedbackRecord], int]:
-    if not target.exists():
+    if not target.exists() or not target.is_file():
         return [], 0
     records: List[FeedbackRecord] = []
     malformed_count = 0
-    with target.open("r", encoding="utf-8") as fh:
-        for line_num, line in enumerate(fh, start=1):
-            stripped = line.strip()
+    with target.open("rb") as fh:
+        for line_num, raw_line in enumerate(fh, start=1):
+            try:
+                stripped = raw_line.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                malformed_count += 1
+                logger.warning("Skipping non-UTF-8 feedback line %d: %s", line_num, exc)
+                continue
             if not stripped:
                 continue
             try:
@@ -297,6 +303,7 @@ def save_feedback(
     log_path: Optional[Path] = None,
     auth_token: Optional[str] = None,
     auth_service: Optional[Any] = None,
+    sql_query: Optional[str] = None,
 ) -> FeedbackRecord:
     """Validate, redact, deduplicate, and append a user feedback record."""
     t_fb0 = time.monotonic()
@@ -317,6 +324,9 @@ def save_feedback(
     norm_answer = redact_sensitive_text(answer, MAX_ANSWER_CHARS)
     norm_route = redact_sensitive_text(route or "UNKNOWN", MAX_ROUTE_CHARS)
     norm_comment = redact_sensitive_text(comment, MAX_COMMENT_CHARS)
+    norm_sql: Optional[str] = None
+    if isinstance(sql_query, str) and sql_query.strip():
+        norm_sql = redact_sensitive_text(sql_query, MAX_ANSWER_CHARS)
 
     target = log_path or get_feedback_log_path()
     with _locked_feedback_file(target):
@@ -341,6 +351,7 @@ def save_feedback(
             comment=norm_comment,
             review_status="pending_review",
             reviewer_notes="",
+            sql_query=norm_sql,
         )
         existed = target.exists()
         prev_size = target.stat().st_size if existed else 0
@@ -552,12 +563,15 @@ def load_approved_examples(
     _authorize_feedback_op("feedback_review", auth_token, auth_service)
     target = approved_path or get_approved_examples_path()
     with _locked_feedback_file(target):
-        if not target.exists():
+        if not target.exists() or not target.is_file():
             return []
         examples: List[Dict[str, Any]] = []
-        with target.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                stripped = line.strip()
+        with target.open("rb") as fh:
+            for raw_line in fh:
+                try:
+                    stripped = raw_line.decode("utf-8").strip()
+                except UnicodeDecodeError:
+                    continue
                 if not stripped:
                     continue
                 try:
@@ -603,25 +617,29 @@ def promote_approved_example(
     if not clean_q or not clean_a or "\x00" in clean_q or "\x00" in clean_a:
         raise ValueError("Feedback content is empty or malformed and cannot be promoted.")
 
+    candidate_sql = sql_query if sql_query is not None else match.sql_query
     normalized_sql: Optional[str] = None
-    if sql_query is not None:
+    if candidate_sql is not None:
         invoke_dir = str(Path(__file__).resolve().parent.parent / "lambdas" / "invoke-lambda")
         import sys
         if invoke_dir not in sys.path:
             sys.path.insert(0, invoke_dir)
         from approved_examples import validate_approved_sql
 
-        ok_sql, norm_sql, sql_err = validate_approved_sql(sql_query)
+        ok_sql, norm_sql, sql_err = validate_approved_sql(candidate_sql)
         if not ok_sql or not norm_sql:
             raise ValueError(f"Approved example SQL rejected by AthenaGuard: {sql_err}")
         normalized_sql = norm_sql
 
     with _locked_feedback_file(app_target):
         existing: List[Dict[str, Any]] = []
-        if app_target.exists():
-            with app_target.open("r", encoding="utf-8") as fh:
-                for line in fh:
-                    s = line.strip()
+        if app_target.exists() and app_target.is_file():
+            with app_target.open("rb") as fh:
+                for raw_line in fh:
+                    try:
+                        s = raw_line.decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        continue
                     if not s:
                         continue
                     try:

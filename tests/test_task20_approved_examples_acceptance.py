@@ -587,6 +587,139 @@ class TestTask20ApprovedExamplesAndAcceptance(unittest.TestCase):
         diag_bad = st_app._extract_approved_examples_diagnostics(None)
         self.assertEqual(diag_bad["status"], "unavailable")
 
+    def test_mission_09_local_storage_restart_corruption_and_athenaguard_revalidation(self):
+        import approved_examples as ae
+
+        # 1. Default configured local storage file is readable and contains only reviewed_approved records
+        default_path = ae.get_approved_examples_path()
+        if os.environ.get("NEXAQUERY_APPROVED_EXAMPLES_PATH") is None:
+            self.assertTrue(default_path.exists())
+            eligible, diag = ae.load_validated_approved_examples_with_diagnostics()
+            self.assertTrue(diag["storage_available"])
+            self.assertTrue(all(ex.get("review_status") == "reviewed_approved" for ex in eligible))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fb_path = Path(tmpdir) / "m09_fb.jsonl"
+            app_path = Path(tmpdir) / "m09_approved.jsonl"
+            audit_path = Path(tmpdir) / "m09_audit.jsonl"
+            app_path.write_text("", encoding="utf-8")
+
+            with patch.dict(
+                os.environ,
+                {
+                    "NEXAQUERY_AUDIT_LOG_PATH": str(audit_path),
+                    "NEXAQUERY_APPROVED_EXAMPLES_PATH": str(app_path),
+                },
+            ):
+                svc = AuthService(session_secret=secrets.token_urlsafe(36).encode("utf-8"))
+                svc.register_user("m09_adm", "AdmPass!123", Role.ADMIN, bootstrap=True)
+                adm_tok = svc.authenticate("m09_adm", "AdmPass!123")
+                svc.register_user("m09_stu", "StuPass!123", Role.STUDENT, actor_token=adm_tok)
+                stu_tok = svc.authenticate("m09_stu", "StuPass!123")
+
+                # Empty storage reports available_empty cleanly
+                _, empty_diag = ae.retrieve_approved_examples_with_diagnostics("What is t3.micro price?")
+                self.assertEqual(empty_diag["status"], "available_empty")
+                self.assertTrue(empty_diag["storage_available"])
+
+                # User submits feedback -> saved as pending_review with optional SQL reference
+                rec_ok = feedback.save_feedback(
+                    "s1",
+                    "What is the hourly price of t3.micro?",
+                    "t3.micro on-demand hourly price is $0.0104.",
+                    "DATABASE",
+                    "helpful",
+                    log_path=fb_path,
+                    auth_token=stu_tok,
+                    auth_service=svc,
+                    sql_query="SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 1",
+                )
+                rec_unsafe = feedback.save_feedback(
+                    "s2",
+                    "What is the price of m5.large?",
+                    "Attempted SQL injection",
+                    "DATABASE",
+                    "not_helpful",
+                    log_path=fb_path,
+                    auth_token=stu_tok,
+                    auth_service=svc,
+                    sql_query="SELECT * FROM ec2_pricing; DROP TABLE ec2_pricing",
+                )
+                self.assertEqual(rec_ok.review_status, "pending_review")
+
+                # Student cannot approve or promote
+                with self.assertRaises(AuthorizationError):
+                    feedback.promote_approved_example(
+                        rec_ok.feedback_id, fb_path, app_path, auth_token=stu_tok, auth_service=svc
+                    )
+
+                # Admin rejects unsafe/not_helpful feedback -> flagged record cannot be promoted
+                feedback.update_review_status(
+                    rec_unsafe.feedback_id, "reviewed_flagged", log_path=fb_path, auth_token=adm_tok, auth_service=svc
+                )
+                with self.assertRaises(ValueError):
+                    feedback.promote_approved_example(
+                        rec_unsafe.feedback_id, fb_path, app_path, auth_token=adm_tok, auth_service=svc
+                    )
+
+                # Even if an admin approved a record carrying unsafe SQL, AthenaGuard rejects promotion
+                rec_bad_sql = feedback.save_feedback(
+                    "s3",
+                    "Unsafe SQL feedback",
+                    "Unsafe answer",
+                    "DATABASE",
+                    "helpful",
+                    log_path=fb_path,
+                    auth_token=stu_tok,
+                    auth_service=svc,
+                    sql_query="DELETE FROM ec2_pricing",
+                )
+                feedback.update_review_status(
+                    rec_bad_sql.feedback_id, "reviewed_approved", log_path=fb_path, auth_token=adm_tok, auth_service=svc
+                )
+                with self.assertRaises(ValueError):
+                    feedback.promote_approved_example(
+                        rec_bad_sql.feedback_id, fb_path, app_path, auth_token=adm_tok, auth_service=svc
+                    )
+
+                # Admin explicitly approves & promotes valid feedback -> persisted to app_path
+                feedback.update_review_status(
+                    rec_ok.feedback_id, "reviewed_approved", reviewer_notes="SQLite verified",
+                    log_path=fb_path, auth_token=adm_tok, auth_service=svc
+                )
+                promoted = feedback.promote_approved_example(
+                    rec_ok.feedback_id, fb_path, app_path, auth_token=adm_tok, auth_service=svc
+                )
+                self.assertIn("ec2_pricing", promoted["sql_query"] or "")
+
+                # Restart persistence: fresh query reloads persisted approved example & revalidates via AthenaGuard
+                with patch.object(ae, "validate_approved_sql", wraps=ae.validate_approved_sql) as spy_val:
+                    res = process_local_query("What is the hourly price of t3.micro?")
+                    self.assertGreaterEqual(spy_val.call_count, 1)
+                self.assertEqual(res["approved_examples_diagnostics"]["status"], "retrieved")
+                self.assertEqual(res["approved_examples"][0]["example_id"], promoted["example_id"])
+
+                # Corrupted storage: non-UTF-8 feedback line skipped safely; non-UTF-8 approved file fails closed
+                with fb_path.open("ab") as fh:
+                    fh.write(b"\xff\xfe\x00\xbad_line\n")
+                loaded_fb, fb_malformed = feedback.load_feedback_with_diagnostics(
+                    fb_path, auth_token=adm_tok, auth_service=svc
+                )
+                self.assertEqual(len(loaded_fb), 3)
+                self.assertEqual(fb_malformed, 1)
+
+                app_path.write_bytes(b"\xff\xfe\x00\xbad_bytes")
+                corrupt_loaded, corrupt_diag = ae.load_validated_approved_examples_with_diagnostics(app_path)
+                self.assertEqual(corrupt_loaded, [])
+                self.assertFalse(corrupt_diag["storage_available"])
+                self.assertEqual(feedback.load_approved_examples(app_path, auth_token=adm_tok, auth_service=svc), [])
+
+                # Directory target instead of file -> storage_unavailable
+                dir_target = Path(tmpdir) / "not_a_file"
+                dir_target.mkdir()
+                _, dir_diag = ae.load_validated_approved_examples_with_diagnostics(dir_target)
+                self.assertFalse(dir_diag["storage_available"])
+
 
 if __name__ == "__main__":
     unittest.main()

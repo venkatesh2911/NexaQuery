@@ -360,6 +360,99 @@ class TestLocalRuntime09(unittest.TestCase):
                 self.assertEqual(res["execution_mode"], "LOCAL")
                 self.assertEqual(res["route"]["route"], "HYBRID")
 
+    def test_08_document_boilerplate_cleaning_ranking_and_extractive_quality(self) -> None:
+        """
+        Mission 16 regression tests:
+        - Duplicate title and AWS breadcrumb boilerplate removal
+        - Repeated sentence deduplication & Concent key detection
+        - Relevant canonical doc ranking over unrelated task titles
+        - Malformed/empty doc handling, valid citations, evidence IDs, and HYBRID parity
+        """
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kb_zip = Path(tmp) / "test_kb.zip"
+            with zipfile.ZipFile(kb_zip, "w") as zf:
+                zf.writestr(
+                    "output/Amazon EC2 security groups.txt",
+                    _json.dumps(
+                        {
+                            "Topic": "Amazon EC2 security groups",
+                            "Url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-security-groups.html",
+                            "Concent": (
+                                "Amazon EC2 security groups - Amazon Elastic Compute Cloud "
+                                "Amazon EC2 security groups - Amazon Elastic Compute Cloud "
+                                "Documentation Amazon EC2 User Guide Overview "
+                                "A security group acts as a virtual firewall for your EC2 instances. "
+                                "A security group acts as a virtual firewall for your EC2 instances. "
+                                "Inbound rules control incoming traffic and outbound rules control outgoing traffic."
+                            ),
+                        }
+                    ),
+                )
+                zf.writestr(
+                    "output/Task_RDS.txt",
+                    _json.dumps(
+                        {
+                            "Topic": "Task 3: Manually connect\n\t\tyour EC2 instance to RDS with security groups",
+                            "Url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/rds-task.html",
+                            "Content": "Connect an EC2 instance to an RDS database using two security groups.",
+                        }
+                    ),
+                )
+                zf.writestr("output/malformed.txt", "{not valid json")
+                zf.writestr(
+                    "output/empty_body.txt",
+                    _json.dumps(
+                        {
+                            "Topic": "Empty doc",
+                            "Url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/empty.html",
+                            "Content": "   ",
+                        }
+                    ),
+                )
+
+            custom_ret = LocalDocumentRetriever(kb_zip)
+            self.assertEqual(custom_ret.typo_concent_key_count, 1)
+            self.assertEqual(custom_ret.malformed_count, 2)
+
+            hits = custom_ret.retrieve("How do EC2 security groups work?", top_k=3)
+            self.assertEqual(len(hits), 2)
+            self.assertEqual(hits[0].topic, "Amazon EC2 security groups")
+            self.assertEqual(
+                hits[0].url,
+                "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-security-groups.html",
+            )
+            self.assertNotIn("Documentation Amazon EC2 User Guide", hits[0].excerpt)
+            self.assertEqual(
+                hits[0].excerpt.count("A security group acts as a virtual firewall"),
+                1,
+            )
+
+        # Real ec2_dg.zip + HYBRID check
+        doc_res = process_local_query(
+            "How do EC2 security groups work?",
+            retriever=self.retriever,
+            local_db=self.db,
+        )
+        self.assertEqual(doc_res["route"]["route"], "DOCUMENT")
+        self.assertEqual(doc_res["evidence"][0]["evidence_id"], "local-doc-1")
+        self.assertTrue(doc_res["evidence"][0]["source_url"].startswith("https://docs.aws.amazon.com/AWSEC2/"))
+        self.assertNotIn("Documentation Amazon EC2 User Guide", doc_res["answer"])
+        self.assertEqual(doc_res["grounding"]["verification"]["verdict"], "SUPPORTED")
+        self.assertEqual(doc_res["grounding"]["verification"]["unsupported_claims"], 0)
+        self.assertTrue(doc_res["grounding"]["verification"]["citation_valid"])
+
+        hyb_res = process_local_query(
+            "What is the hourly price of t3.micro and how do security groups work?",
+            retriever=self.retriever,
+            local_db=self.db,
+        )
+        self.assertEqual(hyb_res["route"]["route"], "HYBRID")
+        self.assertIn("0.0104", hyb_res["answer"])
+        self.assertIn("security group", hyb_res["answer"].lower())
+        self.assertTrue(hyb_res["grounding"]["verification"]["citation_valid"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

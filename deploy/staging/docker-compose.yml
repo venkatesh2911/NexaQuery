@@ -1,0 +1,51 @@
+services:
+  nexaquery-ui:
+    image: nexaquery-ui:staging
+    container_name: nexaquery-staging-ui
+    expose:
+      - "8501"
+    environment:
+      NEXAQUERY_EXECUTION_MODE: ${NEXAQUERY_EXECUTION_MODE:-LOCAL}
+      NEXAQUERY_AUTH_REQUIRED: "true"
+      NEXAQUERY_AUTH_USERS_FILE: /run/secrets/nexaquery_auth_users
+      NEXAQUERY_SESSION_SECRET_FILE: /run/secrets/nexaquery_session_secret
+      NEXAQUERY_FEEDBACK_PATH: /tmp/nexaquery_staging/feedback_log.jsonl
+      NEXAQUERY_APPROVED_EXAMPLES_PATH: /tmp/nexaquery_staging/approved_examples.jsonl
+      NEXAQUERY_AUDIT_LOG_PATH: /tmp/nexaquery_staging/audit_log.jsonl
+    secrets:
+      - nexaquery_session_secret
+      - nexaquery_auth_users
+    networks:
+      - staging_internal
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: nexaquery-staging-caddy
+    ports:
+      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    environment:
+      NEXAQUERY_STAGING_HOST: ${NEXAQUERY_STAGING_HOST:-127.0.0.1}
+      NEXAQUERY_HTTPS_PORT: ${NEXAQUERY_HTTPS_PORT:-8443}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      nexaquery-ui:
+        condition: service_healthy
+    networks:
+      - staging_internal
+      - staging_external
+    restart: unless-stopped
+
+secrets:
+  nexaquery_session_secret:
+    file: ${NEXAQUERY_SESSION_SECRET_FILE:?NEXAQUERY_SESSION_SECRET_FILE must point to a host secret file}
+  nexaquery_auth_users:
+    file: ${NEXAQUERY_STAGING_USERS_FILE:?NEXAQUERY_STAGING_USERS_FILE must point to a host users JSON file}
+
+networks:
+  staging_internal:
+    internal: true
+  staging_external:
+    driver: bridge

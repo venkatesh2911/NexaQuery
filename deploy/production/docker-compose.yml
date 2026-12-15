@@ -1,0 +1,88 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexaquery-prod-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nexaquery}
+      POSTGRES_USER: ${POSTGRES_USER:-nexaquery_app}
+      POSTGRES_PASSWORD_FILE: /run/secrets/nexaquery_db_password
+    secrets:
+      - nexaquery_db_password
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nexaquery_app} -d ${POSTGRES_DB:-nexaquery}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - prod_internal
+    restart: unless-stopped
+
+  nexaquery-ui:
+    image: nexaquery-ui:staging
+    container_name: nexaquery-prod-ui
+    expose:
+      - "8501"
+    environment:
+      NEXAQUERY_EXECUTION_MODE: ${NEXAQUERY_EXECUTION_MODE:-AWS}
+      NEXAQUERY_AUTH_REQUIRED: "true"
+      NEXAQUERY_CLOUD_IDP_CONFIGURED: "true"
+      NEXAQUERY_OIDC_ISSUER: ${NEXAQUERY_OIDC_ISSUER:?NEXAQUERY_OIDC_ISSUER must be set}
+      NEXAQUERY_OIDC_CLIENT_ID: ${NEXAQUERY_OIDC_CLIENT_ID:?NEXAQUERY_OIDC_CLIENT_ID must be set}
+      NEXAQUERY_OIDC_REDIRECT_URI: https://${NEXAQUERY_PUBLIC_DOMAIN:?NEXAQUERY_PUBLIC_DOMAIN must be set}/oauth2/callback
+      NEXAQUERY_PERSISTENCE_BACKEND: postgres
+      NEXAQUERY_REQUIRE_SHARED_PERSISTENCE: "true"
+      NEXAQUERY_WORKERS: ${NEXAQUERY_WORKERS:-2}
+      NEXAQUERY_SECRETS_PROVIDER: ${NEXAQUERY_SECRETS_PROVIDER:-local_file}
+      NEXAQUERY_SESSION_SECRET_FILE: /run/secrets/nexaquery_session_secret
+      NEXAQUERY_DATABASE_URL_FILE: /run/secrets/nexaquery_database_url
+    secrets:
+      - nexaquery_session_secret
+      - nexaquery_database_url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - prod_internal
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: nexaquery-prod-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      NEXAQUERY_PUBLIC_DOMAIN: ${NEXAQUERY_PUBLIC_DOMAIN:?NEXAQUERY_PUBLIC_DOMAIN must be set}
+      NEXAQUERY_ACME_EMAIL: ${NEXAQUERY_ACME_EMAIL:?NEXAQUERY_ACME_EMAIL must be set}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      nexaquery-ui:
+        condition: service_healthy
+    networks:
+      - prod_internal
+      - prod_external
+    restart: unless-stopped
+
+secrets:
+  nexaquery_session_secret:
+    file: ${NEXAQUERY_SESSION_SECRET_FILE:?NEXAQUERY_SESSION_SECRET_FILE must point to a secret file}
+  nexaquery_database_url:
+    file: ${NEXAQUERY_DATABASE_URL_FILE:?NEXAQUERY_DATABASE_URL_FILE must point to a DB DSN file}
+  nexaquery_db_password:
+    file: ${NEXAQUERY_DB_PASSWORD_FILE:?NEXAQUERY_DB_PASSWORD_FILE must point to a DB password file}
+
+volumes:
+  pg_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  prod_internal:
+    internal: true
+  prod_external:
+    driver: bridge

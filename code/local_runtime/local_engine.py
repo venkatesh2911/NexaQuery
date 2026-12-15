@@ -33,6 +33,11 @@ from approved_examples import (  # noqa: E402
     retrieve_approved_examples_with_diagnostics,
     validate_approved_sql,
 )
+from answer_generator import (  # noqa: E402
+    LocalLLMProvider,
+    generate_grounded_local_answer,
+    inspect_local_llm_runtime,
+)
 from auth import (  # noqa: E402
     Permission,
     get_auth_service,
@@ -44,6 +49,7 @@ from evidence import (  # noqa: E402
     EvidenceType,
     FreshnessStatus,
     ValidationStatus,
+    evaluate_freshness,
     format_legacy_source_string,
 )
 from evidence_engine import (  # noqa: E402
@@ -59,7 +65,12 @@ from flow_router import (  # noqa: E402
     validate_clarification_state,
     validate_user_query,
 )
-from local_db import LocalEC2Database, LocalSQLResult, generate_local_sql  # noqa: E402
+from local_db import (  # noqa: E402
+    LocalEC2Database,
+    LocalSQLResult,
+    generate_local_sql,
+    resolve_active_pricing_source,
+)
 from observability import (  # noqa: E402
     correlation_scope,
     get_audit_log_path,
@@ -97,6 +108,359 @@ def get_local_source_provenance() -> Dict[str, Dict[str, Any]]:
     return _SOURCE_PROVENANCE
 
 
+def _build_pricing_provenance_from_manifest(
+    active_manifest: Dict[str, Any],
+    dataset_name: str,
+    fallback_checksum: str = "UNAVAILABLE",
+) -> Dict[str, Any]:
+    """Build sanitized pricing-source provenance from an active verified refresh manifest."""
+    src_urls = active_manifest.get("source_urls") if isinstance(active_manifest.get("source_urls"), dict) else {}
+    q_man = active_manifest.get("quality") if isinstance(active_manifest.get("quality"), dict) else {}
+    val_status = str(active_manifest.get("validation_status") or "UNKNOWN")
+    last_refresh = str(
+        active_manifest.get("fetch_timestamp")
+        or active_manifest.get("last_successful_refresh_date")
+        or "UNKNOWN"
+    )
+    warnings = list(q_man.get("warnings") or [])
+    return {
+        "source_name": str(active_manifest.get("dataset_name") or dataset_name),
+        "original_url": str(src_urls.get("offer_json") or "UNKNOWN"),
+        "publisher_owner": str(active_manifest.get("source_publisher") or "Amazon Web Services"),
+        "license_terms": str(active_manifest.get("license_terms") or "UNKNOWN"),
+        "license_evidence": str(
+            active_manifest.get("disclaimer")
+            or "AWS Price List Bulk API offer metadata (informational use only)."
+        ),
+        "retrieval_timestamp": last_refresh,
+        "publication_or_effective_date": str(
+            active_manifest.get("publication_or_effective_date") or "UNKNOWN"
+        ),
+        "dataset_version_or_checksum": str(
+            active_manifest.get("checksum") or fallback_checksum
+        ),
+        "schema_status": "VALID" if val_status in ("VALID", "VALID_WITH_WARNINGS") else "INVALID",
+        "validation_status": val_status,
+        "freshness_status": (
+            "mocked_test_snapshot" if active_manifest.get("is_mock_source") else "refreshed_snapshot"
+        ),
+        "pricing_region": str(active_manifest.get("region") or "UNKNOWN"),
+        "pricing_location": str(active_manifest.get("pricing_location") or "UNKNOWN"),
+        "pricing_scope": str(active_manifest.get("pricing_scope") or "single_region"),
+        "known_limitations": warnings
+        + ["Point-in-time single-region snapshot (not real-time live or global AWS pricing)."],
+    }
+
+
+def resolve_query_source_provenance(
+    local_db: Optional[LocalEC2Database] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Return query-level source provenance aligned with the active LocalEC2Database manifest."""
+    prov = {k: dict(v) for k, v in get_local_source_provenance().items()}
+    db_obj = local_db if local_db is not None else _LOCAL_DB
+    raw_man = getattr(db_obj, "active_manifest", None) if db_obj is not None else None
+    man = raw_man if isinstance(raw_man, dict) else None
+    raw_ds_name = getattr(db_obj, "dataset_name", None) if db_obj is not None else None
+    ds_name = (
+        raw_ds_name
+        if isinstance(raw_ds_name, str) and raw_ds_name
+        else "ec2_pricing_refreshed.csv"
+    )
+    if man is None and db_obj is None:
+        act_path, man, _ = resolve_active_pricing_source()
+        ds_name = act_path.name
+    if isinstance(man, dict):
+        prov["ec2_pricing_csv"] = _build_pricing_provenance_from_manifest(
+            man,
+            dataset_name=ds_name,
+            fallback_checksum=prov["ec2_pricing_csv"].get("dataset_version_or_checksum", "UNAVAILABLE"),
+        )
+    return prov
+
+
+def _sanitize_dataset_messages(messages: List[str], target_path: Path) -> List[str]:
+    """Ensure local filesystem directory paths are never leaked in dataset diagnostics."""
+    safe: List[str] = []
+    full_str = str(target_path)
+    parent_str = str(target_path.parent)
+    for msg in messages:
+        cleaned = str(msg).replace(full_str, target_path.name).replace(parent_str, "<dataset_dir>")
+        safe.append(cleaned)
+    return safe
+
+
+def get_local_data_status(
+    csv_path: Optional[Path] = None,
+    zip_path: Optional[Path] = None,
+    retriever: Optional[LocalDocumentRetriever] = None,
+    local_db: Optional[LocalEC2Database] = None,
+    active_csv_path: Optional[Path] = None,
+    active_manifest_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Build structured dataset transparency, freshness, license, and quality telemetry
+    for the active EC2 pricing dataset and documentation ZIP without inventing missing dates
+    or leaking raw local filesystem paths.
+    """
+    eval_dir = str(ROOT_DIR / "evaluation")
+    if eval_dir not in sys.path:
+        sys.path.insert(0, eval_dir)
+    from dataset_validator import (  # noqa: E402
+        build_local_source_provenance,
+        validate_ec2_pricing_csv,
+        validate_kb_zip,
+    )
+    from document_retriever import DEFAULT_KB_ZIP_PATH  # noqa: E402
+    from local_db import resolve_active_pricing_source  # noqa: E402
+
+    active_manifest: Optional[Dict[str, Any]] = None
+    pricing_fallback_note: Optional[str] = None
+    if csv_path is not None:
+        eff_csv = csv_path
+    elif active_csv_path is not None or active_manifest_path is not None:
+        eff_csv, active_manifest, pricing_fallback_note = resolve_active_pricing_source(
+            active_csv_path=active_csv_path,
+            active_manifest_path=active_manifest_path,
+        )
+    elif local_db is not None and isinstance(getattr(local_db, "csv_path", None), Path):
+        eff_csv = local_db.csv_path
+        man_cand = getattr(local_db, "active_manifest", None)
+        active_manifest = man_cand if isinstance(man_cand, dict) else None
+        fb_cand = getattr(local_db, "fallback_note", None)
+        pricing_fallback_note = fb_cand if isinstance(fb_cand, str) else None
+    else:
+        eff_csv, active_manifest, pricing_fallback_note = resolve_active_pricing_source()
+    eff_zip = zip_path or DEFAULT_KB_ZIP_PATH
+
+    prov_map = {k: v.to_dict() for k, v in build_local_source_provenance(eff_csv, eff_zip).items()}
+    csv_val = None
+    csv_err_override: Optional[List[str]] = None
+    if active_manifest is None:
+        try:
+            csv_val = validate_ec2_pricing_csv(eff_csv)
+        except OSError as exc:
+            csv_err_override = [f"Unreadable pricing dataset ({type(exc).__name__})."]
+
+    try:
+        zip_val = validate_kb_zip(eff_zip)
+    except Exception as exc:  # noqa: BLE001
+        zip_val = None
+        zip_err_override = [f"Unreadable or corrupt documentation archive ({type(exc).__name__})."]
+    else:
+        zip_err_override = None
+
+    db_obj = local_db
+    if db_obj is None and csv_path is None and active_csv_path is None:
+        try:
+            db_obj = get_local_database()
+        except Exception:  # noqa: BLE001
+            db_obj = None
+
+    ret_obj = retriever
+    if ret_obj is None and zip_path is None:
+        try:
+            ret_obj = get_local_retriever()
+        except Exception:  # noqa: BLE001
+            ret_obj = None
+
+    csv_prov = prov_map["ec2_pricing_csv"]
+    zip_prov = prov_map["ec2_dg_zip"]
+
+    zip_errors = _sanitize_dataset_messages(
+        zip_err_override if zip_err_override is not None else list(zip_val.errors),
+        eff_zip,
+    )
+    zip_warnings = _sanitize_dataset_messages(
+        list(zip_val.warnings) if zip_val is not None else [],
+        eff_zip,
+    )
+    zip_valid = bool(zip_val is not None and zip_val.is_valid)
+
+    raw_loaded_at = getattr(db_obj, "loaded_at", None) if db_obj is not None else None
+    db_loaded_at = (
+        raw_loaded_at
+        if isinstance(raw_loaded_at, str) and raw_loaded_at
+        else ("NOT_LOADED" if db_obj is None else "UNKNOWN")
+    )
+
+    if active_manifest is not None:
+        q_man = active_manifest.get("quality") or {}
+        man_prov = _build_pricing_provenance_from_manifest(
+            active_manifest,
+            dataset_name=eff_csv.name,
+            fallback_checksum=csv_prov["dataset_version_or_checksum"],
+        )
+        csv_errors = _sanitize_dataset_messages(list(q_man.get("errors") or []), eff_csv)
+        csv_warnings = _sanitize_dataset_messages(list(q_man.get("warnings") or []), eff_csv)
+        last_refresh = str(active_manifest.get("last_successful_refresh_date") or man_prov["retrieval_timestamp"])
+        refresh_label = man_prov["freshness_status"]
+        csv_entry = {
+            "source_name": man_prov["source_name"],
+            "dataset_role": "Pricing Database (LOCAL_SQLITE)",
+            "source_type": refresh_label,
+            "is_live_data": False,
+            "publisher_owner": man_prov["publisher_owner"],
+            "original_url": man_prov["original_url"],
+            "pricing_region": man_prov["pricing_region"],
+            "pricing_location": man_prov["pricing_location"],
+            "pricing_scope": man_prov["pricing_scope"],
+            "license_terms": man_prov["license_terms"],
+            "license_evidence": man_prov["license_evidence"],
+            "last_successful_refresh_date": last_refresh,
+            "publication_or_effective_date": man_prov["publication_or_effective_date"],
+            "retrieval_timestamp": man_prov["retrieval_timestamp"],
+            "local_import_timestamp": db_loaded_at,
+            "dataset_version_or_checksum": man_prov["dataset_version_or_checksum"],
+            "available": active_manifest.get("validation_status") in ("VALID", "VALID_WITH_WARNINGS"),
+            "schema_status": man_prov["schema_status"],
+            "validation_status": man_prov["validation_status"],
+            "quality": {
+                "record_count": int(active_manifest.get("record_count") or 0),
+                "duplicate_instance_names": int(q_man.get("duplicate_count") or 0),
+                "missing_reserved_rows": int(q_man.get("missing_reserved_count") or 0),
+                "zero_spot_rows": 0,
+                "unpopulated_spot_rows": int(q_man.get("unpopulated_spot_count") or 0),
+                "excluded_columns": [] if active_manifest.get("spot_pricing_available") else ["linux_spot_minimum_cost_hourly"],
+                "errors": csv_errors,
+                "warnings": csv_warnings,
+            },
+            "known_limitations": csv_warnings + ["Point-in-time single-region snapshot (not real-time live queries)."],
+        }
+        top_refresh_date = last_refresh
+        top_refresh_note = (
+            f"EC2 pricing refreshed snapshot (region={man_prov['pricing_region']}, "
+            f"published={man_prov['publication_or_effective_date']}, fetched={last_refresh}) "
+            "from official AWS Price List Bulk API; EC2 documentation remains a static snapshot (not live AWS queries)."
+        )
+        top_freshness_status = refresh_label
+    else:
+        csv_errors = _sanitize_dataset_messages(
+            csv_err_override if csv_err_override is not None else list(csv_val.errors),
+            eff_csv,
+        )
+        csv_warnings = _sanitize_dataset_messages(
+            list(csv_val.warnings) if csv_val is not None else [],
+            eff_csv,
+        )
+        if pricing_fallback_note:
+            csv_warnings.append(pricing_fallback_note)
+        csv_valid = bool(csv_val is not None and csv_val.is_valid)
+        csv_entry = {
+            "source_name": csv_prov["source_name"],
+            "dataset_role": "Pricing Database (LOCAL_SQLITE)",
+            "source_type": "static_snapshot",
+            "is_live_data": False,
+            "publisher_owner": csv_prov["publisher_owner"],
+            "original_url": csv_prov["original_url"],
+            "pricing_region": "UNKNOWN",
+            "pricing_location": "UNKNOWN",
+            "pricing_scope": "unverified_single_snapshot",
+            "license_terms": csv_prov["license_terms"],
+            "license_evidence": csv_prov["license_evidence"],
+            "last_successful_refresh_date": "UNKNOWN",
+            "publication_or_effective_date": csv_prov["publication_or_effective_date"],
+            "retrieval_timestamp": csv_prov["retrieval_timestamp"],
+            "local_import_timestamp": db_loaded_at,
+            "dataset_version_or_checksum": csv_prov["dataset_version_or_checksum"],
+            "available": csv_valid,
+            "schema_status": csv_prov["schema_status"],
+            "validation_status": csv_prov["validation_status"],
+            "quality": {
+                "record_count": csv_val.record_count if csv_val is not None else 0,
+                "duplicate_instance_names": (
+                    int(csv_val.metadata.get("duplicate_instance_names", 0))
+                    if csv_val is not None
+                    else 0
+                ),
+                "zero_spot_rows": (
+                    int(csv_val.metadata.get("zero_spot_rows", 0))
+                    if csv_val is not None
+                    else 0
+                ),
+                "excluded_columns": ["linux_spot_minimum_cost_hourly"],
+                "errors": csv_errors,
+                "warnings": csv_warnings,
+            },
+            "known_limitations": _sanitize_dataset_messages(csv_prov["known_limitations"], eff_csv),
+        }
+        top_refresh_date = "UNKNOWN"
+        top_refresh_note = (
+            "Static bundled snapshot; manual refresh pipeline (scripts/refresh_ec2_pricing.py) not yet executed."
+        )
+        top_freshness_status = "static_snapshot"
+
+    zip_entry = {
+        "source_name": zip_prov["source_name"],
+        "dataset_role": "EC2 Documentation Archive (Lexical Keyword Index)",
+        "source_type": "static_snapshot",
+        "is_live_data": False,
+        "publisher_owner": zip_prov["publisher_owner"],
+        "original_url": zip_prov["original_url"],
+        "license_terms": zip_prov["license_terms"],
+        "license_evidence": zip_prov["license_evidence"],
+        "last_successful_refresh_date": "UNKNOWN",
+        "publication_or_effective_date": zip_prov["publication_or_effective_date"],
+        "retrieval_timestamp": zip_prov["retrieval_timestamp"],
+        "local_import_timestamp": (
+            getattr(ret_obj, "loaded_at", "UNKNOWN") if ret_obj is not None else "NOT_LOADED"
+        ),
+        "dataset_version_or_checksum": zip_prov["dataset_version_or_checksum"],
+        "available": zip_valid,
+        "schema_status": zip_prov["schema_status"],
+        "validation_status": zip_prov["validation_status"],
+        "sample_reference_urls": (
+            list(getattr(ret_obj, "sample_urls", [])) if ret_obj is not None else []
+        ),
+        "quality": {
+            "record_count": zip_val.record_count if zip_val is not None else 0,
+            "unique_url_count": (
+                int(zip_val.metadata.get("unique_url_count", 0))
+                if zip_val is not None
+                else 0
+            ),
+            "skipped_checkpoints": (
+                int(zip_val.metadata.get("skipped_checkpoints", 0))
+                if zip_val is not None
+                else 0
+            ),
+            "typo_concent_key_count": (
+                int(zip_val.metadata.get("typo_concent_key_count", 0))
+                if zip_val is not None
+                else 0
+            ),
+            "malformed_docs_skipped": (
+                int(getattr(ret_obj, "malformed_count", 0)) if ret_obj is not None else 0
+            ),
+            "errors": zip_errors,
+            "warnings": zip_warnings,
+        },
+        "known_limitations": _sanitize_dataset_messages(zip_prov["known_limitations"], eff_zip),
+    }
+
+    all_warnings = (
+        [f"{csv_entry['source_name']}: {w}" for w in csv_warnings + csv_errors]
+        + [f"{zip_entry['source_name']}: {w}" for w in zip_warnings + zip_errors]
+    )
+
+    return {
+        "execution_mode": "LOCAL",
+        "is_live_data": False,
+        "freshness_status": top_freshness_status,
+        "last_successful_refresh_date": top_refresh_date,
+        "refresh_status_note": top_refresh_note,
+        "license_summary": (
+            "AWS Price List Bulk API + static snapshot (UNKNOWN dataset licenses; repo code MIT-0)"
+            if active_manifest is not None
+            else "UNKNOWN for bundled datasets (repository code is licensed MIT-0 only)."
+        ),
+        "datasets": {
+            "ec2_pricing_csv": csv_entry,
+            "ec2_dg_zip": zip_entry,
+        },
+        "warnings": all_warnings,
+    }
+
+
 def get_local_retriever() -> LocalDocumentRetriever:
     global _RETRIEVER
     if _RETRIEVER is None:
@@ -127,12 +491,20 @@ def _build_extractive_answer(
 
     if sql_res is not None:
         if sql_res.execution_status == "success":
+            reg_code = getattr(sql_res, "pricing_region", "UNKNOWN") or "UNKNOWN"
+            loc_name = getattr(sql_res, "pricing_location", "UNKNOWN") or "UNKNOWN"
+            ds_name = getattr(sql_res, "dataset_name", "ec2_pricing_762.csv") or "ec2_pricing_762.csv"
+            reg_label = (
+                f"Region: `{reg_code}` ({loc_name}) — single-region pricing, NOT global/live AWS pricing"
+                if reg_code != "UNKNOWN"
+                else "static bundled snapshot, NOT live/current AWS pricing | Region: `UNKNOWN` (not global)"
+            )
             if sql_res.rows:
                 header_label = (
-                    f"**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_762.csv` — static bundled snapshot, NOT live/current AWS pricing, "
+                    f"**Database Facts (`LOCAL_SQLITE` over `{ds_name}` | {reg_label}, "
                     f"TRUNCATED to {sql_res.returned_row_count} rows — additional matching rows exist):**\n"
                     if sql_res.truncated
-                    else "**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_762.csv` — static bundled snapshot, NOT live/current AWS pricing):**\n"
+                    else f"**Database Facts (`LOCAL_SQLITE` over `{ds_name}` | {reg_label}):**\n"
                 )
                 sections.append(
                     header_label
@@ -140,7 +512,7 @@ def _build_extractive_answer(
                 )
             else:
                 sections.append(
-                    "**Database Result (`LOCAL_SQLITE`):** Query executed successfully and returned 0 matching rows."
+                    f"**Database Result (`LOCAL_SQLITE` | {reg_label}):** Query executed successfully and returned 0 matching rows."
                 )
         else:
             sections.append(
@@ -148,12 +520,22 @@ def _build_extractive_answer(
             )
 
     if doc_hits:
-        doc_lines = [
-            f"- **{hit.topic}** (`{hit.document_id}`, score={hit.score}): {hit.excerpt}"
-            for hit in doc_hits
-        ]
+        top_score = max(float(getattr(h, "score", 0.0) or 0.0) for h in doc_hits)
+        doc_lines: List[str] = []
+        seen_topics: set[str] = set()
+        for idx, hit in enumerate(doc_hits):
+            if idx > 0 and top_score > 0 and float(getattr(hit, "score", 0.0) or 0.0) < top_score * 0.75:
+                continue
+            clean_topic = " ".join(str(hit.topic or "").split())
+            t_key = clean_topic.lower()
+            if t_key in seen_topics:
+                continue
+            seen_topics.add(t_key)
+            doc_lines.append(f"- **{clean_topic}:** {hit.excerpt}")
+            if len(doc_lines) >= 2:
+                break
         sections.append(
-            "**Document Excerpts (Lexical retrieval from `ec2_dg.zip`):**\n"
+            "**Document Excerpts (`ec2_dg.zip`):**\n"
             + "\n".join(doc_lines)
         )
     elif exec_summary["source_execution_details"]["knowledge_base"]["requested"]:
@@ -292,6 +674,8 @@ def get_local_health_status(
                 "unresolved_recovery_count": unresolved_recovery,
             },
             "authentication": {"healthy": auth_ok, "security_mode": sec_mode},
+            "ai_provider": inspect_local_llm_runtime(probe_localhost=False),
+            "data_status": get_local_data_status(retriever=retriever, local_db=local_db),
         },
         "recovery": {
             "pending_audit_count": pending_audits,
@@ -384,6 +768,8 @@ def process_local_query(
     correlation_id: Optional[str] = None,
     auth_token: Optional[str] = None,
     auth_service: Optional[Any] = None,
+    llm_provider: Optional[LocalLLMProvider] = None,
+    nli_verifier: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Execute a user question end-to-end using genuine local adapters."""
     if auth_service is not None or is_auth_required():
@@ -404,6 +790,8 @@ def process_local_query(
             local_db=local_db,
             req_id=req_id,
             t0=t0,
+            llm_provider=llm_provider,
+            nli_verifier=nli_verifier,
         )
 
 
@@ -415,6 +803,8 @@ def _process_local_query_scoped(
     local_db: Optional[LocalEC2Database],
     req_id: str,
     t0: float,
+    llm_provider: Optional[LocalLLMProvider] = None,
+    nli_verifier: Optional[Any] = None,
 ) -> Dict[str, Any]:
     metrics = get_metrics_registry()
     def _early_diagnostics(stage_timings: Optional[Dict[str, float]] = None) -> tuple[float, Dict[str, Any]]:
@@ -696,8 +1086,9 @@ def _process_local_query_scoped(
         else:
             sql_invoked = True
             t_sql0 = time.monotonic()
+            active_db = local_db or get_local_database()
             try:
-                sql_res = (local_db or get_local_database()).execute_sql(candidate_sql)
+                sql_res = active_db.execute_sql(candidate_sql)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Local database unavailable: %s",
@@ -720,22 +1111,63 @@ def _process_local_query_scoped(
                 sql_empty = len(sql_res.rows) == 0
                 sql_usable = len(sql_res.rows) > 0
                 if sql_usable:
+                    reg_code = getattr(sql_res, "pricing_region", "UNKNOWN") or "UNKNOWN"
+                    ds_name = getattr(sql_res, "dataset_name", "ec2_pricing_762.csv") or "ec2_pricing_762.csv"
+                    sql_content = sql_res.returned_information
+                    if reg_code != "UNKNOWN":
+                        sql_content = f"{sql_content} (region={reg_code})"
+                    active_man = getattr(active_db, "active_manifest", None)
+                    ev_pub_at = (
+                        active_man.get("publication_or_effective_date")
+                        if isinstance(active_man, dict)
+                        else None
+                    )
+                    ev_src_urls = (
+                        active_man.get("source_urls")
+                        if isinstance(active_man, dict) and isinstance(active_man.get("source_urls"), dict)
+                        else {}
+                    )
+                    ev_freshness = (
+                        evaluate_freshness(
+                            ev_pub_at,
+                            retrieved_at=active_man.get("fetch_timestamp") or now_ts,
+                            source_type="static_snapshot",
+                        )
+                        if isinstance(active_man, dict)
+                        else FreshnessStatus.UNKNOWN.value
+                    )
                     evidence_items.append(
                         EvidenceItem(
                             evidence_id="local-sql-1",
                             evidence_type=EvidenceType.DATABASE.value,
                             source_name="LOCAL_SQLITE",
-                            dataset_id="ec2_pricing_762.csv",
+                            publisher=(
+                                str(active_man.get("source_publisher"))
+                                if isinstance(active_man, dict) and active_man.get("source_publisher")
+                                else None
+                            ),
+                            source_url=ev_src_urls.get("offer_json"),
+                            source_version=(
+                                str(active_man.get("offer_version"))
+                                if isinstance(active_man, dict) and active_man.get("offer_version")
+                                else None
+                            ),
+                            published_at=ev_pub_at,
+                            dataset_id=ds_name,
                             sql_query_reference=sql_res.sql_query,
-                            content=sql_res.returned_information,
-                            retrieved_at=now_ts,
-                            freshness_status=FreshnessStatus.UNKNOWN.value,
+                            content=sql_content,
+                            retrieved_at=(
+                                str(active_man.get("fetch_timestamp") or now_ts)
+                                if isinstance(active_man, dict)
+                                else now_ts
+                            ),
+                            freshness_status=ev_freshness,
                             validation_status=ValidationStatus.VALID.value,
                             validation_notes=(
-                                f"Executed on LOCAL_SQLITE over static ec2_pricing_762.csv "
-                                f"(Spot column excluded; result truncated to {sql_res.returned_row_count} rows, additional rows exist)."
+                                f"Executed on LOCAL_SQLITE over {ds_name} (Region: {reg_code}; "
+                                f"Spot column excluded; result truncated to {sql_res.returned_row_count} rows, additional rows exist)."
                                 if sql_res.truncated
-                                else "Executed on LOCAL_SQLITE over static ec2_pricing_762.csv (Spot column excluded)."
+                                else f"Executed on LOCAL_SQLITE over {ds_name} (Region: {reg_code}; Spot column excluded)."
                             ),
                             source_type="static_snapshot",
                         )
@@ -826,17 +1258,26 @@ def _process_local_query_scoped(
     fusion_ms = round((time.monotonic() - t_fus0) * 1000.0, 3)
     metrics.record_timing("fusion_duration_ms", fusion_ms)
 
-    raw_answer = _build_extractive_answer(doc_hits, sql_res, exec_summary)
-    grounded = build_grounded_answer(
-        raw_answer_text=raw_answer,
+    gen_bundle = generate_grounded_local_answer(
+        query=effective_query,
+        route=decision.route,
+        doc_hits=doc_hits,
+        sql_res=sql_res,
         evidence_items=evidence_items,
         fusion_report=fusion_report,
-        execution_summary=exec_summary,
+        exec_summary=exec_summary,
+        extractive_builder_fn=_build_extractive_answer,
+        approved_examples=approved_matches,
+        provider=llm_provider,
+        nli_verifier=nli_verifier,
     )
-    refs_ok, bad_refs = verify_claim_grounding(grounded.claims, evidence_items)
-    verification_report = verify_answer_claims(
-        grounded.claims, evidence_items, fusion_report=fusion_report
-    )
+    raw_answer = gen_bundle["answer"]
+    answer_mode = gen_bundle["answer_mode"]
+    grounded = gen_bundle["grounded"]
+    refs_ok = gen_bundle["references_verified"]
+    bad_refs = gen_bundle["invalid_refs"]
+    verification_report = gen_bundle["verification"]
+    ai_provider_info = gen_bundle["ai_provider"]
 
     duration_ms = round((time.monotonic() - t0) * 1000.0, 3)
     metrics.record_timing("request_duration_ms", duration_ms)
@@ -867,6 +1308,7 @@ def _process_local_query_scoped(
         "resource_limit_failures": resource_limit_failures,
         "approved_examples_used": approved_provenance,
         "approved_examples_diagnostics": approved_examples_diagnostics,
+        "ai_provider": ai_provider_info,
     }
     logger.info(
         "local_query_completed",
@@ -878,14 +1320,32 @@ def _process_local_query_scoped(
         },
     )
 
+    active_pricing_region = (
+        getattr(sql_res, "pricing_region", "UNKNOWN")
+        if sql_res is not None
+        else getattr(local_db, "pricing_region", "UNKNOWN")
+        if local_db is not None
+        else "UNKNOWN"
+    )
+    active_pricing_location = (
+        getattr(sql_res, "pricing_location", "UNKNOWN")
+        if sql_res is not None
+        else getattr(local_db, "pricing_location", "UNKNOWN")
+        if local_db is not None
+        else "UNKNOWN"
+    )
+
     return {
         "execution_mode": "LOCAL",
-        "answer_mode": "extractive_local_evidence",
+        "answer_mode": answer_mode,
+        "ai_provider": ai_provider_info,
         "sql_backend": "LOCAL_SQLITE" if sql_requested else None,
+        "pricing_region": active_pricing_region,
+        "pricing_location": active_pricing_location,
         "correlation_id": req_id,
         "duration_ms": duration_ms,
         "diagnostics": diagnostics,
-        "source_provenance": get_local_source_provenance(),
+        "source_provenance": resolve_query_source_provenance(local_db),
         "answer": raw_answer,
         "source": legacy_source,
         "evidence": [item.to_dict() for item in evidence_items],

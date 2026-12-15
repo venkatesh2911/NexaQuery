@@ -1036,9 +1036,10 @@ class CodeStack(Stack):
             ],
         )
 
-        # Build Dockerfile from local folder and push to ECR
+        # Build Dockerfile from repository root using code/streamlit-app/Dockerfile
         image = ecs.ContainerImage.from_asset(
-            path.join(os.getcwd(), "code", "streamlit-app"),
+            os.getcwd(),
+            file=path.join("code", "streamlit-app", "Dockerfile"),
             platform=Platform.LINUX_ARM64,
         )
 
