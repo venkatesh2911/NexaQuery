@@ -350,6 +350,21 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         self.assertNotIn("event.authorization", js_text)
         self.assertNotIn("event.user.user_metadata", js_text)
 
+    def test_07_hosted_streamlit_cloud_autodetect_fails_closed_without_secrets(self) -> None:
+        os.environ.pop("NEXAQUERY_DEPLOYMENT_PROFILE", None)
+        os.environ.pop("NEXAQUERY_AUTH_REQUIRED", None)
+        os.environ.pop("NEXAQUERY_SESSION_SECRET", None)
+        os.environ.pop("NEXAQUERY_DATABASE_URL", None)
+
+        with patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit"}):
+            at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+            at.run(timeout=20)
+            self.assertFalse(at.exception)
+            self.assertTrue(any("failing closed" in e.value.lower() for e in at.error))
+            md_txt = " ".join(m.value for m in at.markdown)
+            self.assertIn("NexaQuery — Hybrid Document & Guarded SQL Assistant", md_txt)
+            self.assertEqual(len(at.text_input), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

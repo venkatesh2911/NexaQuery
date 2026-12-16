@@ -30,8 +30,23 @@ REQUIRED_NATIVE_AUTH_KEYS: Tuple[str, ...] = (
 )
 
 
+def is_hosted_streamlit_cloud_environment() -> bool:
+    """
+    Detect hosted Streamlit Community Cloud Linux runtime automatically when
+    deployed on share.streamlit.io (even if NEXAQUERY_DEPLOYMENT_PROFILE was omitted).
+    """
+    return bool(
+        (os.environ.get("STREAMLIT_SHARING_MODE") or "").strip()
+        or (os.environ.get("STREAMLIT_CLOUD") or "").strip()
+        or os.path.exists("/mount/src")
+    )
+
+
 def is_streamlit_cloud_profile() -> bool:
-    return (os.environ.get("NEXAQUERY_DEPLOYMENT_PROFILE") or "").strip().lower() == STREAMLIT_CLOUD_PROFILE
+    explicit = (os.environ.get("NEXAQUERY_DEPLOYMENT_PROFILE") or "").strip().lower()
+    if explicit:
+        return explicit == STREAMLIT_CLOUD_PROFILE
+    return is_hosted_streamlit_cloud_environment()
 
 
 def apply_streamlit_secrets_to_env(secrets_mapping: Optional[Mapping[str, Any]] = None) -> int:
