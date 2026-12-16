@@ -10,7 +10,19 @@ import re
 from typing import Optional, Tuple
 
 VALID_EXECUTION_MODES: frozenset[str] = frozenset({"LOCAL", "AWS"})
+VALID_OPERATING_PROFILES: frozenset[str] = frozenset({"LOCAL_AWS_COMPATIBLE", "AWS"})
 DEFAULT_EXECUTION_MODE = "LOCAL"
+PROFILE_LOCAL_AWS_COMPATIBLE = "LOCAL_AWS_COMPATIBLE"
+PROFILE_AWS = "AWS"
+
+PROFILE_BANNERS: dict[str, str] = {
+    PROFILE_LOCAL_AWS_COMPATIBLE: (
+        "LOCAL COMPATIBILITY MODE — AWS services are represented by local adapters."
+    ),
+    PROFILE_AWS: (
+        "AWS MODE — Real AWS services are used only when configured and verified."
+    ),
+}
 
 MAX_QUERY_LENGTH = 2000
 MAX_SESSION_ID_LENGTH = 100
@@ -53,6 +65,7 @@ def redact_error_details(text: object, max_chars: int = 300) -> str:
 def get_validated_execution_mode(env_value: Optional[str] = None) -> str:
     """
     Validate and return the execution mode ('LOCAL' or 'AWS').
+    Accepts 'LOCAL_AWS_COMPATIBLE' as an alias for 'LOCAL'.
     Defaults to 'LOCAL' when unset or blank. Raises ValueError on invalid modes.
     """
     raw = (
@@ -61,13 +74,113 @@ def get_validated_execution_mode(env_value: Optional[str] = None) -> str:
         else env_value
     )
     if not isinstance(raw, str):
-        raise ValueError("Unsupported NEXAQUERY_EXECUTION_MODE. Must be 'LOCAL' or 'AWS'.")
+        raise ValueError(
+            "Unsupported NEXAQUERY_EXECUTION_MODE. Must be 'LOCAL', 'LOCAL_AWS_COMPATIBLE', or 'AWS'."
+        )
     mode = raw.strip().upper() or DEFAULT_EXECUTION_MODE
+    if mode == PROFILE_LOCAL_AWS_COMPATIBLE:
+        mode = "LOCAL"
     if mode not in VALID_EXECUTION_MODES:
         raise ValueError(
-            f"Unsupported NEXAQUERY_EXECUTION_MODE '{mode}'. Must be 'LOCAL' or 'AWS'."
+            f"Unsupported NEXAQUERY_EXECUTION_MODE '{mode}'. Must be 'LOCAL', 'LOCAL_AWS_COMPATIBLE', or 'AWS'."
         )
+    # Fail closed if explicit NEXAQUERY_PROFILE conflicts with NEXAQUERY_EXECUTION_MODE
+    if env_value is None:
+        raw_prof = (os.environ.get("NEXAQUERY_PROFILE") or "").strip().upper()
+        if raw_prof:
+            if raw_prof == "LOCAL":
+                raw_prof = PROFILE_LOCAL_AWS_COMPATIBLE
+            if raw_prof not in VALID_OPERATING_PROFILES:
+                raise ValueError(
+                    f"Unsupported NEXAQUERY_PROFILE '{raw_prof}'. Must be 'LOCAL_AWS_COMPATIBLE' or 'AWS'."
+                )
+            if (mode == "AWS" and raw_prof != PROFILE_AWS) or (
+                mode == "LOCAL" and raw_prof != PROFILE_LOCAL_AWS_COMPATIBLE
+            ):
+                raise ValueError(
+                    f"Conflicting configuration: NEXAQUERY_EXECUTION_MODE='{mode}' conflicts with NEXAQUERY_PROFILE='{raw_prof}'."
+                )
     return mode
+
+
+def get_operating_profile(env_value: Optional[str] = None) -> str:
+    """
+    Return the active operating profile: 'LOCAL_AWS_COMPATIBLE' or 'AWS'.
+    """
+    if env_value is not None:
+        if not isinstance(env_value, str):
+            raise ValueError("Unsupported operating profile. Must be 'LOCAL_AWS_COMPATIBLE' or 'AWS'.")
+        prof = env_value.strip().upper() or PROFILE_LOCAL_AWS_COMPATIBLE
+        if prof == "LOCAL":
+            return PROFILE_LOCAL_AWS_COMPATIBLE
+        if prof not in VALID_OPERATING_PROFILES:
+            raise ValueError(
+                f"Unsupported operating profile '{prof}'. Must be 'LOCAL_AWS_COMPATIBLE' or 'AWS'."
+            )
+        return prof
+    mode = get_validated_execution_mode()
+    return PROFILE_AWS if mode == "AWS" else PROFILE_LOCAL_AWS_COMPATIBLE
+
+
+def get_profile_banner(profile: Optional[str] = None) -> str:
+    """Return the exact user-visible transparency banner for the active operating profile."""
+    resolved = get_operating_profile(profile)
+    return PROFILE_BANNERS[resolved]
+
+
+def inspect_aws_runtime_status() -> dict[str, object]:
+    """
+    Inspect non-secret AWS configuration and credential availability without making
+    network calls. Never falls back silently to local adapters.
+    """
+    ok_region, region_err = validate_aws_runtime_config()
+    region = (
+        os.environ.get("AWS_REGION")
+        or os.environ.get("REGION_NAME")
+        or os.environ.get("AWS_DEFAULT_REGION")
+        or ""
+    ).strip()
+    lambda_name = (os.environ.get("LAMBDA_FUNCTION_NAME") or "").strip()
+    kb_id = (os.environ.get("KNOWLEDGEBASE_ID") or "").strip()
+    creds_present = False
+    creds_method = "none"
+    env_key = bool((os.environ.get("AWS_ACCESS_KEY_ID") or "").strip() and (os.environ.get("AWS_SECRET_ACCESS_KEY") or "").strip())
+    if env_key:
+        creds_present = True
+        creds_method = "env"
+    else:
+        try:
+            import botocore.session
+
+            creds = botocore.session.get_session().get_credentials()
+            if creds is not None and bool(getattr(creds, "access_key", None)):
+                creds_present = True
+                creds_method = str(getattr(creds, "method", "botocore") or "botocore")
+        except Exception:
+            creds_present = False
+
+    configured = bool(ok_region and creds_present)
+    if configured:
+        status = "CONFIGURED"
+        reason = "AWS region and local credential chain detected (live connectivity unverified without invoke)."
+    else:
+        status = "NOT CONFIGURED"
+        if not ok_region:
+            reason = region_err or "AWS region is not configured."
+        else:
+            reason = "AWS credentials not configured (set AWS credentials / IAM role before using AWS mode)."
+
+    return {
+        "profile": PROFILE_AWS,
+        "status": status,
+        "configured": configured,
+        "region": region or "NOT SET",
+        "aws_credentials_present": creds_present,
+        "credential_source": creds_method,
+        "lambda_configured": bool(lambda_name),
+        "knowledgebase_configured": bool(kb_id),
+        "reason": reason,
+    }
 
 
 _AWS_REGION_RE = re.compile(r"^[a-z]{2,4}(?:-[a-z]+)+-\d+$")

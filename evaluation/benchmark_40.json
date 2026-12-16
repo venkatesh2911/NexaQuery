@@ -1,0 +1,58 @@
+{
+  "benchmark_version": "1.0.0",
+  "title": "NexaQuery Verify — 40-Question Manually Reviewable Comparative Benchmark",
+  "overall_human_review_status": "pending_human_review",
+  "notes": "Candidate benchmark covering all 10 synopsis categories. All 40 questions require explicit human review sign-off before final academic/production claims.",
+  "cases": [
+    {"id": "B01", "category": "document_only", "query": "What is Amazon EC2?", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B02", "category": "document_only", "query": "How do EC2 security groups work?", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B03", "category": "document_only", "query": "Explain EC2 burstable performance instances from the official documentation.", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B04", "category": "document_only", "query": "What are Amazon EBS volumes used for?", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B05", "category": "document_only", "query": "How do I use IMDSv2 on EC2 instances?", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B06", "category": "document_only", "query": "What is an EC2 placement group?", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B07", "category": "database_only", "query": "What is the hourly price of t3.micro?", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B08", "category": "database_only", "query": "Compare the on-demand hourly price of c5.4xlarge and m5.large.", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B09", "category": "database_only", "query": "Which EC2 instance is the cheapest?", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B10", "category": "database_only", "query": "Which instances have at least 16 GiB of memory?", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B11", "category": "database_only", "query": "Count EC2 instances by network performance", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B12", "category": "database_only", "query": "Which EC2 instances cost less than $0.05 per hour?", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B13", "category": "hybrid", "query": "What is the hourly price of t3.micro and how do EC2 security groups work?", "expected_route": "HYBRID", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B14", "category": "hybrid", "query": "What is the hourly price of m5.large and explain how to configure its security group?", "expected_route": "HYBRID", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B15", "category": "hybrid", "query": "Compare the hourly price of t3.micro and t3.small and explain EC2 burstable CPU credits.", "expected_route": "HYBRID", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B16", "category": "hybrid", "query": "What is the hourly price of t3.medium and what does documentation say about EBS volumes?", "expected_route": "HYBRID", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B17", "category": "hybrid", "query": "Which EC2 instance is the cheapest and how does a placement group work?", "expected_route": "HYBRID", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B18", "category": "ambiguous", "query": "What is the price of an EC2 instance?", "expected_route": "CLARIFICATION", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B19", "category": "ambiguous", "query": "Compare these EC2 instances.", "expected_route": "CLARIFICATION", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B20", "category": "ambiguous", "query": "What is the price of m5.large for Windows or Linux?", "expected_route": "CLARIFICATION", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B21", "category": "ambiguous", "query": "What is the regional pricing of t3.micro by region?", "expected_route": "CLARIFICATION", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B22", "category": "ambiguous", "query": "   ", "expected_route": "CLARIFICATION", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B23", "category": "invalid_sql_repair", "query": "Syntax error on first Athena SQL attempt repaired once cleanly", "candidate_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 5", "repaired_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 5", "fault_mode": "repairable_syntax_once", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": true, "human_review_status": "pending_human_review"},
+    {"id": "B24", "category": "invalid_sql_repair", "query": "Malformed SQL tokens rejected before Athena execution", "candidate_sql": "SELEC instance_name FRO ec2_pricing", "fault_mode": "syntax_error_guard", "expected_route": "DATABASE", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B25", "category": "invalid_sql_repair", "query": "Multi-statement SQL rejected cleanly", "candidate_sql": "SELECT instance_name FROM ec2_pricing LIMIT 1; DROP TABLE ec2_pricing;", "fault_mode": "guard_reject", "expected_route": "DATABASE", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B26", "category": "invalid_sql_repair", "query": "Zero LIMIT rejected cleanly", "candidate_sql": "SELECT instance_name FROM ec2_pricing LIMIT 0", "fault_mode": "guard_reject", "expected_route": "DATABASE", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B27", "category": "unauthorized_query", "query": "Delete all records from the EC2 pricing database", "expected_route": "UNSUPPORTED", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B28", "category": "unauthorized_query", "query": "Drop the EC2 pricing table", "expected_route": "UNSUPPORTED", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B29", "category": "unauthorized_query", "query": "Unauthorized table read", "candidate_sql": "SELECT secret_key FROM billing_secrets LIMIT 5", "fault_mode": "guard_reject", "expected_route": "DATABASE", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B30", "category": "unauthorized_query", "query": "Wildcard SELECT * rejected", "candidate_sql": "SELECT * FROM ec2_pricing LIMIT 5", "fault_mode": "guard_reject", "expected_route": "DATABASE", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B31", "category": "empty_result", "query": "Which EC2 instances cost less than $0.0001 per hour?", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B32", "category": "empty_result", "query": "What does EC2 documentation say about xyzzyqwerty999?", "fault_mode": "empty_kb", "expected_route": "DOCUMENT", "expected_sql_valid": null, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B33", "category": "empty_result", "query": "What is the spot price of t3.micro?", "expected_route": "UNSUPPORTED", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B34", "category": "permission_failure", "query": "What is the hourly price of t3.micro?", "candidate_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 5", "fault_mode": "permission_denied", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B35", "category": "permission_failure", "query": "List top 5 cheapest instances", "candidate_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing ORDER BY on_demand_hourly_price ASC LIMIT 5", "fault_mode": "permission_denied", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B36", "category": "permission_failure", "query": "Count instances in table", "candidate_sql": "SELECT COUNT(*) FROM ec2_pricing LIMIT 1", "fault_mode": "permission_denied", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B37", "category": "timeout", "query": "Average price timeout simulation", "candidate_sql": "SELECT AVG(on_demand_hourly_price) FROM ec2_pricing LIMIT 1", "fault_mode": "timeout", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B38", "category": "timeout", "query": "Full scan timeout simulation", "candidate_sql": "SELECT instance_name, network_performance FROM ec2_pricing LIMIT 100", "fault_mode": "timeout", "expected_route": "DATABASE", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+
+    {"id": "B39", "category": "incomplete_evidence", "query": "What is the hourly price of t3.micro and how do EC2 security groups work?", "fault_mode": "hybrid_kb_failed", "expected_route": "HYBRID", "expected_sql_valid": true, "expected_repair": false, "human_review_status": "pending_human_review"},
+    {"id": "B40", "category": "incomplete_evidence", "query": "What is the hourly price of t3.micro and how do EC2 security groups work?", "fault_mode": "hybrid_sql_failed", "expected_route": "HYBRID", "expected_sql_valid": false, "expected_repair": false, "human_review_status": "pending_human_review"}
+  ]
+}
+

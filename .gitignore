@@ -157,4 +157,7 @@ backups/
 deploy/staging/secrets/
 *.secret
 .streamlit/secrets.toml
+.nexaquery_workspace.db
+*.workspace.db
 .neon
+data/local_object_store/

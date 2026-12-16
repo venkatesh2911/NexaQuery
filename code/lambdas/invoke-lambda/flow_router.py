@@ -24,6 +24,7 @@ class RouteOutcome(str, Enum):
     DOCUMENT = "DOCUMENT"
     DATABASE = "DATABASE"
     HYBRID = "HYBRID"
+    GENERAL_CHAT = "GENERAL_CHAT"
     CLARIFICATION = "CLARIFICATION"
     UNSUPPORTED = "UNSUPPORTED"
 
@@ -103,6 +104,30 @@ _SUPERLATIVE_OR_FILTER_KEYWORDS: Tuple[str, ...] = (
     "avg ",
 )
 
+_EC2_DOC_TOPIC_KEYWORDS: Tuple[str, ...] = (
+    "security group",
+    "ebs",
+    "vpc",
+    "iam",
+    "ami",
+    "placement group",
+    "burstable",
+    "nitro",
+    "key pair",
+    "elastic ip",
+    "imds",
+    "imdsv2",
+    "launch template",
+    "user data",
+    "ec2 fleet",
+    "firewall",
+    "subnet",
+    "cidr",
+    "network interface",
+    "snapshot",
+    "volume",
+)
+
 _DOC_KEYWORDS: Tuple[str, ...] = (
     "how to",
     "how do i",
@@ -118,17 +143,9 @@ _DOC_KEYWORDS: Tuple[str, ...] = (
     "configuration",
     "setup",
     "best practice",
-    "security group",
-    "ebs",
-    "vpc",
-    "iam",
-    "ami",
-    "placement group",
-    "burstable",
-    "nitro",
     "why ",
     "characteristic",
-)
+) + _EC2_DOC_TOPIC_KEYWORDS
 
 _AWS_EC2_DOMAIN_KEYWORDS: Tuple[str, ...] = (
     "ec2",
@@ -150,6 +167,7 @@ _UNSUPPORTED_KEYWORDS: Tuple[str, ...] = (
     "weather",
     "forecast",
     "stock price",
+    "cost of living",
     "bitcoin",
     "cricket",
     "football",
@@ -440,6 +458,19 @@ def classify_query(
             requested_sources=[],
         )
 
+    if not re.search(r"[a-zA-Z0-9]", effective_query):
+        return RouteDecision(
+            route=RouteOutcome.UNSUPPORTED.value,
+            reason="Query contains no recognizable text or domain terms.",
+            required_fields=[],
+            confidence="high",
+            routing_metadata={
+                "original_query": raw_query,
+                "merged_query": effective_query,
+            },
+            requested_sources=[],
+        )
+
     entities = _extract_entities(effective_query)
     # Merge any preserved constraints from prior clarification turn
     for key in ("instance_types", "regions", "operating_systems", "pricing_units"):
@@ -447,16 +478,19 @@ def classify_query(
             combined = list(dict.fromkeys(prev_constraints[key] + entities[key]))
             entities[key] = combined
 
-    has_domain_signal = any(kw in lowered for kw in _AWS_EC2_DOMAIN_KEYWORDS) or bool(
-        entities["instance_types"]
+    has_ec2_topic = any(kw in lowered for kw in _EC2_DOC_TOPIC_KEYWORDS)
+    has_domain_signal = (
+        any(kw in lowered for kw in _AWS_EC2_DOMAIN_KEYWORDS)
+        or bool(entities["instance_types"])
+        or has_ec2_topic
     )
     has_ec2_metric_signal = any(
         k in lowered for k in ("vcpu", "gib", "hourly", "on-demand", "memory", "cheapest", "most expensive")
     )
-    if not has_domain_signal and not has_ec2_metric_signal and not entities["doc_signals"]:
+    if not has_domain_signal and not has_ec2_metric_signal:
         return RouteDecision(
-            route=RouteOutcome.UNSUPPORTED.value,
-            reason="Question is outside the supported Amazon EC2 documentation and pricing domain.",
+            route=RouteOutcome.GENERAL_CHAT.value,
+            reason="General conversational, programming, or educational query handled by the configured AI assistant.",
             required_fields=[],
             confidence="high",
             routing_metadata={

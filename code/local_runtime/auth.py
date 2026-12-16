@@ -355,6 +355,7 @@ class AuthService:
         self._users_file: Optional[Path] = Path(users_file) if users_file is not None else None
         self._shared_store = shared_store
         self._users: Dict[str, UserRecord] = {}
+        self._users_file_sig: Optional[tuple[int, int]] = None
         self._sessions: Dict[str, AuthSession] = {}
         self._failed_attempts: Dict[str, list[float]] = {}
         self._locked_until: Dict[str, float] = {}
@@ -365,6 +366,8 @@ class AuthService:
         try:
             if not users_file.exists():
                 raise AuthConfigError(f"Configured auth users file not found: {users_file.name}")
+            st_res = users_file.stat()
+            sig = (int(st_res.st_mtime_ns), int(st_res.st_size))
             data = json.loads(users_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise AuthConfigError(
@@ -372,6 +375,7 @@ class AuthService:
             ) from exc
         if not isinstance(data, list):
             raise AuthConfigError("Auth users file must contain a JSON list.")
+        loaded_users: Dict[str, UserRecord] = {}
         for entry in data:
             if not isinstance(entry, dict):
                 raise AuthConfigError("Invalid user record in auth users file.")
@@ -384,11 +388,36 @@ class AuthService:
             active = bool(entry.get("active", True))
             if not uname or len(uname) > 64 or not phash.startswith("scrypt$"):
                 raise AuthConfigError("Invalid user record in auth users file.")
-            if uname in self._users:
+            if uname in loaded_users:
                 raise AuthConfigError(f"Duplicate username '{uname}' in auth users file.")
-            self._users[uname] = UserRecord(
+            loaded_users[uname] = UserRecord(
                 username=uname, password_hash=phash, role=role, active=active
             )
+        self._users = loaded_users
+        self._users_file_sig = sig
+
+    def _refresh_users_file_if_changed(self) -> None:
+        if self._users_file is None or not self._users_file.exists():
+            return
+        try:
+            st_res = self._users_file.stat()
+            sig = (int(st_res.st_mtime_ns), int(st_res.st_size))
+        except OSError:
+            return
+        if sig != self._users_file_sig:
+            self._load_users_file(self._users_file)
+
+    def _lookup_user_locked(self, clean_name: str) -> Optional[UserRecord]:
+        if not clean_name:
+            return None
+        exact = self._users.get(clean_name)
+        if exact is not None:
+            return exact
+        lowered = clean_name.lower()
+        ci_matches = [rec for k, rec in self._users.items() if k.lower() == lowered]
+        if len(ci_matches) == 1:
+            return ci_matches[0]
+        return None
 
     def register_user(
         self,
@@ -532,16 +561,19 @@ class AuthService:
         clean_name = (username or "").strip()
         now = time.time()
         with self._lock:
-            locked_until = self._locked_until.get(clean_name, 0.0)
+            self._refresh_users_file_if_changed()
+            rate_key = clean_name.lower()
+            locked_until = self._locked_until.get(rate_key, 0.0)
             if now < locked_until:
                 get_audit_trail().record_event("auth.login", "denied", details={"reason": "rate_limited"})
                 raise AuthenticationError(
                     "Authentication failed or temporarily rate-limited. Please try again later."
                 )
-            user = self._users.get(clean_name)
+            user = self._lookup_user_locked(clean_name)
 
         if user is None or not user.active or not verify_password(password, user.password_hash):
             with self._lock:
+                rate_key = clean_name.lower()
                 if len(self._failed_attempts) >= 10000:
                     self._failed_attempts = {
                         u: [t for t in ts_list if now - t <= LOGIN_LOCKOUT_SECONDS]
@@ -553,13 +585,13 @@ class AuthService:
                     }
                 recent = [
                     ts
-                    for ts in self._failed_attempts.get(clean_name, [])
+                    for ts in self._failed_attempts.get(rate_key, [])
                     if now - ts <= LOGIN_LOCKOUT_SECONDS
                 ]
                 recent.append(now)
-                self._failed_attempts[clean_name] = recent
+                self._failed_attempts[rate_key] = recent
                 if len(recent) >= MAX_FAILED_LOGIN_ATTEMPTS:
-                    self._locked_until[clean_name] = now + LOGIN_LOCKOUT_SECONDS
+                    self._locked_until[rate_key] = now + LOGIN_LOCKOUT_SECONDS
             get_audit_trail().record_event("auth.login", "failure", details={"reason": "invalid_credentials"})
             _auth_logger.warning("login_failed", extra={"event": "auth.login_failed"})
             raise AuthenticationError("Invalid username or password.")
@@ -573,8 +605,9 @@ class AuthService:
             expires_at=now + self._ttl,
         )
         with self._lock:
-            prev_failed = self._failed_attempts.pop(clean_name, None)
-            prev_locked = self._locked_until.pop(clean_name, None)
+            rate_key = clean_name.lower()
+            prev_failed = self._failed_attempts.pop(rate_key, None)
+            prev_locked = self._locked_until.pop(rate_key, None)
             self._sessions[sid] = sess
             if self._shared_store is not None:
                 self._shared_store.save_session(
@@ -591,9 +624,9 @@ class AuthService:
             except Exception:
                 self._sessions.pop(sid, None)
                 if prev_failed is not None:
-                    self._failed_attempts[clean_name] = prev_failed
+                    self._failed_attempts[rate_key] = prev_failed
                 if prev_locked is not None:
-                    self._locked_until[clean_name] = prev_locked
+                    self._locked_until[rate_key] = prev_locked
                 raise
         _auth_logger.info("login_success", extra={"event": "auth.login_success", "role": user.role.value})
         return self._sign_session_id(sid)

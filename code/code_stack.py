@@ -349,11 +349,23 @@ class CodeStack(Stack):
         """
         create a Lambda layer with necessary dependencies.
         """
+        layer_entry = path.join(os.getcwd(), self.LAYERS_SOURCE_FOLDER, layer_name)
+        if os.getenv("NEXAQUERY_CDK_NO_BUNDLING") == "1":
+            return lambda_.LayerVersion(
+                self,
+                layer_name,
+                code=lambda_.Code.from_asset(layer_entry),
+                compatible_runtimes=[self.lambda_runtime],
+                compatible_architectures=[lambda_.Architecture.ARM_64],
+                description="A layer new version of boto3",
+                layer_version_name=layer_name,
+            )
+
         # Create the Lambda layer
         layer = PythonLayerVersion(
             self,
             layer_name,
-            entry=path.join(os.getcwd(), self.LAYERS_SOURCE_FOLDER, layer_name),
+            entry=layer_entry,
             compatible_runtimes=[self.lambda_runtime],
             compatible_architectures=[lambda_.Architecture.ARM_64],
             description="A layer new version of boto3",
@@ -404,7 +416,7 @@ class CodeStack(Stack):
             platform=Platform.LINUX_AMD64,  # LINUX_AMD64, LINUX_ARM64
         )
 
-        # Create IAM role for Lambda function
+        # Create least-privilege IAM role for SQL Action Lambda (read-only Glue/Athena + scoped S3/Bedrock)
         lambda_role = iam.Role(
             self,
             "LambdaRole",
@@ -413,16 +425,55 @@ class CodeStack(Stack):
                 iam.ManagedPolicy.from_aws_managed_policy_name(
                     "service-role/AWSLambdaBasicExecutionRole"
                 ),
-                # Add a managed policy for Amazon Athena AmazonBedrockFullAccess
-                iam.ManagedPolicy.from_aws_managed_policy_name(
-                    "AmazonAthenaFullAccess"
-                ),
-                # Add a managed policy for AmazonBedrockFullAccess
-                iam.ManagedPolicy.from_aws_managed_policy_name(
-                    "AmazonBedrockFullAccess"
-                ),
             ],
         )
+        lambda_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "glue:GetDatabase",
+                    "glue:GetDatabases",
+                    "glue:GetTable",
+                    "glue:GetTables",
+                    "glue:GetPartition",
+                    "glue:GetPartitions",
+                ],
+                resources=[
+                    f"arn:aws:glue:{Aws.REGION}:{Aws.ACCOUNT_ID}:catalog",
+                    f"arn:aws:glue:{Aws.REGION}:{Aws.ACCOUNT_ID}:database/{glue_database.ref}",
+                    f"arn:aws:glue:{Aws.REGION}:{Aws.ACCOUNT_ID}:table/{glue_database.ref}/*",
+                ],
+            )
+        )
+        lambda_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=[
+                    "athena:StartQueryExecution",
+                    "athena:GetQueryExecution",
+                    "athena:GetQueryResults",
+                    "athena:StopQueryExecution",
+                    "athena:GetWorkGroup",
+                ],
+                resources=[
+                    f"arn:aws:athena:{Aws.REGION}:{Aws.ACCOUNT_ID}:workgroup/{athena_workgroup.name}",
+                ],
+            )
+        )
+        lambda_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock:InvokeModel"],
+                resources=[
+                    f"arn:aws:bedrock:*::foundation-model/{self.BEDROCK_EMBEDDING_MODEL}",
+                    "arn:aws:bedrock:*::foundation-model/anthropic.*",
+                    f"arn:aws:bedrock:{Aws.REGION}:{Aws.ACCOUNT_ID}:inference-profile/*",
+                ],
+            )
+        )
+        athena_bucket.grant_read(lambda_role, f"{self.ATHENA_DATA_DESTINATION_PREFIX}/*")
+        athena_bucket.grant_read_write(lambda_role, "athena-results/*")
+        kms_key.grant_encrypt_decrypt(lambda_role)
         lambda_function = lambda_.Function(
             self,
             "AgentActionLambdaFunction",
@@ -453,9 +504,6 @@ class CodeStack(Stack):
             source_account=Aws.ACCOUNT_ID,
             source_arn=f"arn:aws:bedrock:{Aws.REGION}:{Aws.ACCOUNT_ID}:agent/*",
         )
-
-        agent_assets_bucket.grant_read_write(lambda_role)
-        athena_bucket.grant_read_write(lambda_role)
         kms_key.grant_encrypt_decrypt(lambda_role)
 
         return lambda_function
@@ -852,6 +900,30 @@ class CodeStack(Stack):
             )
         )
 
+        # Scoped Bedrock KB Retrieve, Converse, and Action Lambda invocation permissions
+        # (supports direct / AgentCore-compatible orchestration without requiring
+        # Bedrock Agents Classic onboarding, closed to new customers from 30 July 2026).
+        invoke_lambda_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock:Retrieve"],
+                resources=[
+                    f"arn:aws:bedrock:{Aws.REGION}:{Aws.ACCOUNT_ID}:knowledge-base/{knowledge_base.knowledge_base_id}",
+                ],
+            )
+        )
+        invoke_lambda_role.add_to_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["bedrock:InvokeModel", "bedrock:Converse"],
+                resources=[
+                    "arn:aws:bedrock:*::foundation-model/anthropic.*",
+                    f"arn:aws:bedrock:{Aws.REGION}:{Aws.ACCOUNT_ID}:inference-profile/*",
+                ],
+            )
+        )
+        agent_executor_lambda.grant_invoke(invoke_lambda_role)
+
         # S3 permissions
         invoke_lambda_role.add_to_policy(
             iam.PolicyStatement(
@@ -874,7 +946,14 @@ class CodeStack(Stack):
                 path.join(os.getcwd(), self.LAMBDAS_SOURCE_FOLDER, "invoke-lambda")
             ),
             layers=[boto3_layer],
-            environment={"AGENT_ID": agent.agent_id, "REGION_NAME": Aws.REGION},
+            environment={
+                "AGENT_ID": agent.agent_id,
+                "REGION_NAME": Aws.REGION,
+                "KNOWLEDGEBASE_ID": knowledge_base.knowledge_base_id,
+                "ACTION_LAMBDA_NAME": agent_executor_lambda.function_name,
+                "BEDROCK_MODEL_ID": self.BEDROCK_AGENT_FM,
+                "ORCHESTRATION_MODE": "direct",
+            },
             role=invoke_lambda_role,
             timeout=Duration.minutes(15),
             tracing=lambda_.Tracing.ACTIVE,

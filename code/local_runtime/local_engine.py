@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -35,9 +36,17 @@ from approved_examples import (  # noqa: E402
 )
 from answer_generator import (  # noqa: E402
     LocalLLMProvider,
+    generate_general_chat_answer,
     generate_grounded_local_answer,
     inspect_local_llm_runtime,
+    list_installed_ollama_models,
 )
+try:
+    from workspace_db import WorkspaceDatabaseManager  # noqa: E402
+    from workspace_docs import WorkspaceDocumentManager  # noqa: E402
+except ImportError:  # pragma: no cover
+    WorkspaceDatabaseManager = None  # type: ignore
+    WorkspaceDocumentManager = None  # type: ignore
 from auth import (  # noqa: E402
     Permission,
     get_auth_service,
@@ -759,6 +768,30 @@ def reconcile_local_recovery(
     }
 
 
+_FOLLOWUP_INSTANCE_RE = re.compile(r"\b([a-z]\d+[a-z]*\.(?:nano|micro|small|medium|large|xlarge|\d+xlarge|metal))\b", re.IGNORECASE)
+_FOLLOWUP_PRONOUN_RE = re.compile(r"\b(it|its|that|this|same|former|previous)\b", re.IGNORECASE)
+
+
+def _enrich_query_with_history(
+    query: str,
+    conversation_history: Optional[List[Dict[str, str]]],
+) -> str:
+    """Resolve short follow-up queries using recent conversation turns without inventing entities."""
+    cleaned = (query or "").strip()
+    if not cleaned or not conversation_history:
+        return cleaned
+    if _FOLLOWUP_INSTANCE_RE.search(cleaned):
+        return cleaned
+    if len(cleaned.split()) > 12 or not _FOLLOWUP_PRONOUN_RE.search(cleaned):
+        return cleaned
+    for turn in reversed(conversation_history[-6:]):
+        content = str(turn.get("content") or "")
+        m = _FOLLOWUP_INSTANCE_RE.search(content)
+        if m:
+            return f"{cleaned} ({m.group(1)})"
+    return cleaned
+
+
 def process_local_query(
     query: str,
     session_id: str = "local-session",
@@ -770,6 +803,14 @@ def process_local_query(
     auth_service: Optional[Any] = None,
     llm_provider: Optional[LocalLLMProvider] = None,
     nli_verifier: Optional[Any] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    workspace_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    workspace_store: Optional[Any] = None,
+    workspace_db_conn_id: Optional[str] = None,
+    provider_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+    temperature_override: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Execute a user question end-to-end using genuine local adapters."""
     if auth_service is not None or is_auth_required():
@@ -777,6 +818,8 @@ def process_local_query(
         auth_sess = svc.authorize(auth_token, Permission.QUERY_SUBMIT)
         svc.authorize(auth_token, Permission.DATA_ACCESS)
         session_id = f"{auth_sess.username}:{auth_sess.session_id[:12]}"
+        if not user_id:
+            user_id = auth_sess.username
 
     t0 = time.monotonic()
     with correlation_scope(correlation_id) as req_id:
@@ -792,6 +835,14 @@ def process_local_query(
             t0=t0,
             llm_provider=llm_provider,
             nli_verifier=nli_verifier,
+            conversation_history=conversation_history,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            workspace_store=workspace_store,
+            workspace_db_conn_id=workspace_db_conn_id,
+            provider_override=provider_override,
+            model_override=model_override,
+            temperature_override=temperature_override,
         )
 
 
@@ -805,6 +856,14 @@ def _process_local_query_scoped(
     t0: float,
     llm_provider: Optional[LocalLLMProvider] = None,
     nli_verifier: Optional[Any] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    workspace_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    workspace_store: Optional[Any] = None,
+    workspace_db_conn_id: Optional[str] = None,
+    provider_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+    temperature_override: Optional[float] = None,
 ) -> Dict[str, Any]:
     metrics = get_metrics_registry()
     def _early_diagnostics(stage_timings: Optional[Dict[str, float]] = None) -> tuple[float, Dict[str, Any]]:
@@ -881,10 +940,53 @@ def _process_local_query_scoped(
             "clarification_state": None,
         }
 
+    effective_input = _enrich_query_with_history(query, conversation_history)
     t_route0 = time.monotonic()
-    decision = classify_query(query, session_context=validated_state)
+    decision = classify_query(effective_input, session_context=validated_state)
     routing_ms = round((time.monotonic() - t_route0) * 1000.0, 3)
     metrics.record_timing("routing_duration_ms", routing_ms)
+
+    # Check if workspace-scoped documents or DB connection can answer a non-destructive query
+    # that falls outside the built-in EC2 domain.
+    ws_doc_hits: List[Dict[str, Any]] = []
+    ws_enabled = bool(workspace_store and workspace_id and user_id)
+    is_security_reject = "read-only" in (decision.reason or "").lower() or "destructive" in (decision.reason or "").lower()
+    if ws_enabled and WorkspaceDocumentManager is not None and not is_security_reject:
+        try:
+            ws_doc_hits = WorkspaceDocumentManager(workspace_store).search_workspace_documents(
+                user_id, workspace_id, effective_input, top_k=3
+            )
+        except Exception:
+            ws_doc_hits = []
+
+    if decision.route in {RouteOutcome.UNSUPPORTED.value, RouteOutcome.GENERAL_CHAT.value} and not is_security_reject:
+        has_db_intent = False
+        if workspace_db_conn_id:
+            q_l = effective_input.lower()
+            db_cues = ("select ", "count", "how many", "average", "avg", "sum", "min", "max", "rows", "table", "list ", "show ", "cheapest", "highest", "lowest", "database")
+            has_db_intent = any(cue in q_l for cue in db_cues)
+            if not has_db_intent and ws_enabled and workspace_store is not None:
+                try:
+                    c_meta = next(
+                        (c for c in workspace_store.list_db_connections(user_id, workspace_id) if c["conn_id"] == workspace_db_conn_id),
+                        None,
+                    )
+                    if c_meta:
+                        has_db_intent = any(t.lower() in q_l for t in (c_meta.get("allowed_tables") or []))
+                except Exception:
+                    has_db_intent = False
+        if ws_doc_hits and has_db_intent:
+            decision.route = RouteOutcome.HYBRID.value
+            decision.requested_sources = ["knowledge_base", "athena_sql"]
+            decision.reason = "Matched uploaded workspace documents and selected workspace database."
+        elif has_db_intent:
+            decision.route = RouteOutcome.DATABASE.value
+            decision.requested_sources = ["athena_sql"]
+            decision.reason = "Workspace database query matched selected connection."
+        elif ws_doc_hits:
+            decision.route = RouteOutcome.DOCUMENT.value
+            decision.requested_sources = ["knowledge_base"]
+            decision.reason = "Matched uploaded workspace documents."
 
     if decision.route == RouteOutcome.CLARIFICATION.value:
         new_clar = build_clarification_state(decision, query, existing_state=validated_state)
@@ -958,7 +1060,75 @@ def _process_local_query_scoped(
             "clarification_state": None,
         }
 
-    effective_query = decision.routing_metadata.get("merged_query") or query.strip()
+    if decision.route == RouteOutcome.GENERAL_CHAT.value:
+        chat_res = generate_general_chat_answer(
+            query=query.strip(),
+            conversation_history=conversation_history,
+            provider=llm_provider,
+            provider_override=provider_override,
+            model_override=model_override,
+            temperature=float(temperature_override if temperature_override is not None else 0.3),
+        )
+        dur_ms, chat_diag = _early_diagnostics({"routing_duration_ms": routing_ms})
+        ai_prov = chat_res["ai_provider"]
+        inf_ok = bool(ai_prov.get("inference_executed"))
+        return {
+            "execution_mode": "LOCAL",
+            "answer_mode": chat_res["answer_mode"],
+            "correlation_id": req_id,
+            "duration_ms": dur_ms,
+            "diagnostics": chat_diag,
+            "answer": chat_res["answer"],
+            "source": f"{ai_prov.get('active_provider')}:{ai_prov.get('model')}" if inf_ok and ai_prov.get("model") else "",
+            "evidence": [],
+            "route": decision.to_dict(),
+            "ai_provider": ai_prov,
+            "grounding": {
+                "overall_status": "GENERAL_CHAT_LLM" if inf_ok else "MODEL_UNAVAILABLE",
+                "verification": {
+                    "verdict": "CONVERSATIONAL_LLM" if inf_ok else "MODEL_UNAVAILABLE",
+                    "citation_valid": True,
+                    "total_claims": 0,
+                    "supported_claims": 0,
+                    "unsupported_claims": 0,
+                    "contradictory_claims": 0,
+                    "semantic_verification_performed": False,
+                    "note": "Direct conversational response from configured LLM; no local KB or SQL sources invoked.",
+                },
+            },
+            "execution_summary": {
+                "requested_sources": [],
+                "invoked_sources": [],
+                "returned_sources": [],
+                "source_statuses": {"knowledge_base": "not_requested", "athena_sql": "not_requested"},
+                "source_execution_details": {
+                    "knowledge_base": {
+                        "requested": False, "invocation_attempted": False,
+                        "executed_successfully": False, "returned_usable_evidence": False,
+                        "failed": False, "returned_empty_result": False,
+                    },
+                    "athena_sql": {
+                        "requested": False, "invocation_attempted": False,
+                        "executed_successfully": False, "returned_usable_evidence": False,
+                        "failed": False, "returned_empty_result": False,
+                    },
+                },
+                "failed_sources": [],
+            },
+            "approved_examples": [],
+            "approved_examples_diagnostics": {
+                "status": "not_requested",
+                "storage_available": True,
+                "eligible_count": 0,
+                "rejected_count": 0,
+                "matched_count": 0,
+                "reason": "Not requested for general conversational queries.",
+                "retrieved": [],
+            },
+            "clarification_state": None,
+        }
+
+    effective_query = decision.routing_metadata.get("merged_query") or effective_input
     approved_matches, ae_diag = retrieve_approved_examples_with_diagnostics(
         effective_query, top_k=2
     )
@@ -993,25 +1163,58 @@ def _process_local_query_scoped(
         kb_invoked = True
         t_kb0 = time.monotonic()
         try:
-            doc_hits = (retriever or get_local_retriever()).retrieve(effective_query, top_k=3)
+            if ws_doc_hits:
+                for idx, w_hit in enumerate(ws_doc_hits, start=1):
+                    hit_obj = LocalDocumentHit(
+                        document_id=w_hit["id"],
+                        topic=w_hit["title"],
+                        url=w_hit["url"],
+                        text=w_hit["text"],
+                        excerpt=w_hit["snippet"],
+                        score=float(w_hit["score"]),
+                        source_type="workspace_upload",
+                        freshness_status=FreshnessStatus.CURRENT.value,
+                        license="Workspace Upload",
+                        capture_date=now_ts,
+                        retrieval_method="workspace_bm25",
+                    )
+                    doc_hits.append(hit_obj)
+                    evidence_items.append(
+                        EvidenceItem(
+                            evidence_id=w_hit["id"],
+                            evidence_type=EvidenceType.DOCUMENT.value,
+                            source_name=w_hit["title"],
+                            source_url=w_hit["url"],
+                            document_id=w_hit["doc_id"],
+                            content=w_hit["snippet"],
+                            retrieved_at=now_ts,
+                            freshness_status=FreshnessStatus.CURRENT.value,
+                            validation_status=ValidationStatus.VALID.value,
+                            validation_notes="Workspace uploaded document chunk.",
+                            source_type="workspace_upload",
+                        )
+                    )
+            if len(doc_hits) < 3:
+                ec2_hits = (retriever or get_local_retriever()).retrieve(effective_query, top_k=3)
+                for idx, hit in enumerate(ec2_hits, start=1):
+                    doc_hits.append(hit)
+                    evidence_items.append(
+                        EvidenceItem(
+                            evidence_id=f"local-doc-{idx}",
+                            evidence_type=EvidenceType.DOCUMENT.value,
+                            source_name=hit.topic,
+                            source_url=hit.url,
+                            document_id=hit.document_id,
+                            content=hit.excerpt,
+                            retrieved_at=now_ts,
+                            freshness_status=FreshnessStatus.UNKNOWN.value,
+                            validation_status=ValidationStatus.VALID.value,
+                            validation_notes="Lexical retrieval from static ec2_dg.zip (license/capture: UNKNOWN).",
+                            source_type="static_snapshot",
+                        )
+                    )
             if not doc_hits:
                 kb_empty = True
-            for idx, hit in enumerate(doc_hits, start=1):
-                evidence_items.append(
-                    EvidenceItem(
-                        evidence_id=f"local-doc-{idx}",
-                        evidence_type=EvidenceType.DOCUMENT.value,
-                        source_name=hit.topic,
-                        source_url=hit.url,
-                        document_id=hit.document_id,
-                        content=hit.excerpt,
-                        retrieved_at=now_ts,
-                        freshness_status=FreshnessStatus.UNKNOWN.value,
-                        validation_status=ValidationStatus.VALID.value,
-                        validation_notes="Lexical retrieval from static ec2_dg.zip (license/capture: UNKNOWN).",
-                        source_type="static_snapshot",
-                    )
-                )
         except TimeoutError:
             kb_failed = True
             timeout_count += 1
@@ -1063,7 +1266,57 @@ def _process_local_query_scoped(
     sql_empty = False
     sql_usable = False
     sql_ms: Optional[float] = None
-    if sql_requested:
+    if sql_requested and ws_enabled and workspace_db_conn_id and WorkspaceDatabaseManager is not None:
+        sql_invoked = True
+        t_sql0 = time.monotonic()
+        try:
+            ws_db_res = WorkspaceDatabaseManager(workspace_store).query_connection(
+                user_id, workspace_id, workspace_db_conn_id, question=effective_query
+            )
+            if ws_db_res.get("ok"):
+                rows = ws_db_res.get("rows") or []
+                summary_text = "; ".join(
+                    ", ".join(f"{k}={v}" for k, v in r.items()) for r in rows[:5]
+                ) or "Executed SQL query returned zero matching rows."
+                sql_res = LocalSQLResult(
+                    execution_status="success",
+                    sql_query=ws_db_res.get("sql", ""),
+                    rows=rows,
+                    returned_information=summary_text,
+                    returned_row_count=len(rows),
+                    pricing_region="WORKSPACE_DB",
+                    pricing_location=ws_db_res.get("connection_name", "Workspace DB"),
+                    dataset_name=ws_db_res.get("connection_name", "Workspace DB"),
+                )
+                sql_empty = len(rows) == 0
+                sql_usable = len(rows) > 0
+                if sql_usable:
+                    evidence_items.append(
+                        EvidenceItem(
+                            evidence_id="local-sql-1",
+                            evidence_type=EvidenceType.DATABASE.value,
+                            source_name=ws_db_res.get("connection_name", "Workspace DB"),
+                            sql_query_reference=ws_db_res.get("sql", ""),
+                            content=summary_text,
+                            retrieved_at=now_ts,
+                            freshness_status=FreshnessStatus.CURRENT.value,
+                            validation_status=ValidationStatus.VALID.value,
+                            validation_notes=ws_db_res.get("provenance", "Workspace read-only DB"),
+                            source_type="workspace_db",
+                        )
+                    )
+            else:
+                sql_failed = True
+                sql_res = LocalSQLResult(
+                    execution_status="failed",
+                    error_code="WORKSPACE_DB_REJECTED" if ws_db_res.get("blocked") else "WORKSPACE_DB_ERROR",
+                    error_message=ws_db_res.get("error", "Workspace database query failed."),
+                    returned_information=ws_db_res.get("error", "Workspace database query failed."),
+                )
+        finally:
+            sql_ms = round((time.monotonic() - t_sql0) * 1000.0, 3)
+            metrics.record_timing("sql_duration_ms", sql_ms)
+    elif sql_requested:
         candidate_sql = generate_local_sql(effective_query)
         if candidate_sql is None:
             for m in approved_matches:
@@ -1270,6 +1523,9 @@ def _process_local_query_scoped(
         approved_examples=approved_matches,
         provider=llm_provider,
         nli_verifier=nli_verifier,
+        provider_override=provider_override,
+        model_override=model_override,
+        conversation_history=conversation_history,
     )
     raw_answer = gen_bundle["answer"]
     answer_mode = gen_bundle["answer_mode"]

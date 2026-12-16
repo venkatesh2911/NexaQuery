@@ -1,0 +1,1591 @@
+{
+  "benchmark_version": "1.0.0",
+  "title": "NexaQuery Verify \u2014 40-Question Manually Reviewable Comparative Benchmark",
+  "overall_human_review_status": "pending_human_review",
+  "live_aws_executed": false,
+  "cost_methodology": "Formula estimate only (Athena $5/TB + Bedrock ~1k tokens/query); NOT live billing.",
+  "baseline_simulated_summary": {
+    "total_cases": 40,
+    "routing_correctness": 0.875,
+    "sql_validation_accuracy": 0.7143,
+    "sql_execution_handling": 0.775,
+    "repair_behavior_accuracy": 0.775,
+    "structural_answer_correctness": 0.3,
+    "citation_completeness": 0.2,
+    "source_completeness": 0.825,
+    "avg_response_time_ms": 0.001,
+    "estimated_total_aws_cost_usd_formula": 0.071
+  },
+  "improved_nexaquery_summary": {
+    "total_cases": 40,
+    "routing_correctness": 1.0,
+    "sql_validation_accuracy": 1.0,
+    "sql_execution_handling": 1.0,
+    "repair_behavior_accuracy": 1.0,
+    "structural_answer_correctness": 1.0,
+    "citation_completeness": 1.0,
+    "source_completeness": 1.0,
+    "avg_response_time_ms": 16.909,
+    "estimated_total_aws_cost_usd_formula": 0.061
+  },
+  "improved_case_results": [
+    {
+      "id": "B01",
+      "category": "document_only",
+      "query": "What is Amazon EC2?",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "What is Amazon EC2?",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Features Related services Access EC2 Pricing Resources What is Amazon EC2? Amazon Elastic Compute Cloud (Amazon EC2) provides on-demand, scalable computing capacity in the Amazon Web Services (AWS) Cloud. Using Amazon EC"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Amazon EC2 instances",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "An Amazon EC2 instance is a virtual server in the AWS cloud environment. Amazon EC2 provides a wide range of instance types. With Amazon EC2, you pay only for what you use. Amazon EC2 provides features that you can use t"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Monitor Amazon EC2",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "resources Monitoring is an important part of maintaining the reliability, availability, and performance of your Amazon EC2 instances and your AWS solutions. AWS provides various tools that you can use to monitor Amazon E"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **What is Amazon EC2?:** Features Related services Access EC2 Pricing Resources What is Amazon EC2? Amazon Elastic Compute Cloud (Amazon EC2) provides on-demand, scalable computing capacity in the Amazon Web Services (AWS) Cloud. Using Amazon EC2 reduces hardware costs so you can develop and deploy applications faster. You can use Amazon EC2 to launch as many or as few virtual servers as you need, configure security and networking, and manage storage. For more information, see the Amazon EC2 Instance Types Guide . Query API Amazon EC2 provides a Query API.\n- **Amazon EC2 instances:** An Amazon EC2 instance is a virtual server in the AWS cloud environment. Amazon EC2 provides a wide range of inst",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 191.209,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B02",
+      "category": "document_only",
+      "query": "How do EC2 security groups work?",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Amazon EC2 security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Work with security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can assign a security group to an instance when you launch the instance. When you add or remove rules, those changes are automatically applied to all instances to which you've assigned the security group. For more in"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Security groups for EC2 Instance Connect Endpoint",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "The EC2 Instance Connect Endpoint and the instance that you want to connect to are each assigned security groups. We recommend that you configure the security group rules in the way described in this topic. When you crea"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EC2 security groups:** A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group, Amazon EC2 uses the default security group for the VPC. After you launch an instance, you can change its security groups. For more information, see Security in Amazon EC2 . When Amazon EC2 decides whether to allow traffic to reach an instance, it evaluates all rules from all security groups that are associated with the instance.\n- **Work with security groups:** You can assign a security group to an instance when you launch the instance. When you ",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 14.737,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B03",
+      "category": "document_only",
+      "query": "Explain EC2 burstable performance instances from the official documentation.",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Burstable performance instances",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "EC2 burstable instance types Best practices Burstable performance instances Many general purpose workloads are on average not busy, and do not require a high level of sustained CPU performance. For information about burs"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Key concepts and definitions for burstable performance instances",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Traditional Amazon EC2 instance types provide fixed CPU resources, while burstable performance instances provide a baseline level of CPU utilization with the ability to burst CPU utilization above the baseline level. Bur"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Unlimited mode for burstable performance instances",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "A burstable performance instance configured as unlimited can sustain high CPU utilization for any period of time whenever required. For the vast majority of general-purpose workloads, instances configured as unlimited pr"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Burstable performance instances:** EC2 burstable instance types Best practices Burstable performance instances Many general purpose workloads are on average not busy, and do not require a high level of sustained CPU performance. For information about burstable network performance, see Amazon EC2 instance network bandwidth . EC2 burstable instance types The EC2 burstable instances consist of T4g, T3a, and T3 instance types, and the previous generation T2 instance types. They provide the best price for performance, and provide you with the lowest cost of all the EC2 instance types.\n- **Key concepts and definitions for burstable performance instances:** Traditional Amazon EC2 instance types provi",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 16.78,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B04",
+      "category": "document_only",
+      "query": "What are Amazon EBS volumes used for?",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Amazon EBS volumes",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "An Amazon EBS volume is a durable, block-level storage device that you can attach to your instances. Amazon EBS provides the following volume types: General Purpose SSD (gp2 and gp3), Provisioned IOPS SSD (io1 and io2), "
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "View information about an Amazon EBS volume",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can view descriptive information about your EBS volumes. For example, you can view information about all volumes in a specific Region or view detailed information about a single volume, including its size, volume typ"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Attach an Amazon EBS volume to an instance",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can attach an available EBS volume to one or more of your instances that is in the same Availability Zone as the volume. For information about adding EBS volumes to your instance at launch, see Instance block device "
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EBS volumes:** An Amazon EBS volume is a durable, block-level storage device that you can attach to your instances. Amazon EBS provides the following volume types: General Purpose SSD (gp2 and gp3), Provisioned IOPS SSD (io1 and io2), Throughput Optimized HDD (st1), Cold HDD (sc1), and Magnetic (standard). For more information, see Amazon EBS volume types. For more information, see Attach a volume to multiple instances with Amazon EBS Multi-Attach. For information about tracking the status of your volumes, see EventBridge for Amazon EBS.\n- **View information about an Amazon EBS volume:** You can view descriptive information about your EBS volumes. For example, you can view information a",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 42.857,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B05",
+      "category": "document_only",
+      "query": "How do I use IMDSv2 on EC2 instances?",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Use IMDSv2",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can access instance metadata from a running instance using one of the following methods: Instance Metadata Service Version 1 (IMDSv1) \u2013 a request/response method Instance Metadata Service Version 2 (IMDSv2) \u2013 a sessi"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Transition to using Instance Metadata Service Version 2",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "When migrating to IMDSv2, we recommend that you use the following tools and transition path. To use IMDSv2, make sure that your EC2 instances have the latest versions of the CLI and SDKs. This can assist in identifying t"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Retrieve instance metadata",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Because your instance metadata is available from your running instance, you do not need to use the Amazon EC2 console or the AWS CLI. This can be helpful when you're writing scripts to run from your instance. If you are "
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Use IMDSv2:** You can access instance metadata from a running instance using one of the following methods: Instance Metadata Service Version 1 (IMDSv1) \u2013 a request/response method Instance Metadata Service Version 2 (IMDSv2) \u2013 a session-oriented method By default, you can use either IMDSv1 or IMDSv2, or both. You can configure the Instance Metadata Service (IMDS) on each instance so that local code or users must use IMDSv2. For information about how to configure your instance to use IMDSv2, see Configure the instance metadata options.",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 47.535,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B06",
+      "category": "document_only",
+      "query": "What is an EC2 placement group?",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Placement groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "To meet the needs of your workload, you can launch a group of interdependent EC2 instances into a placement group to influence their placement. Depending on the type of workload, you can create a placement group using on"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Work with placement groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can create a placement group using one of the following methods. Open the Amazon EC2 console at https://console.aws.amazon.com/ec2/. In the navigation pane, choose Placement Groups. Choose Create placement group. Cho"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Share a placement group",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Placement group sharing allows you to influence the placement of interdependent instances that are owned by separate AWS accounts. You can share a placement group across multiple AWS accounts or within your organizations"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Placement groups:** To meet the needs of your workload, you can launch a group of interdependent EC2 instances into a placement group to influence their placement. Depending on the type of workload, you can create a placement group using one of the following placement strategies: Cluster \u2013 Packs instances close together inside an Availability Zone. If you don't launch your instances into a placement group, EC2 tries to place the instances in such a way that all of your instances are spread out across the underlying hardware to minimize correlated failures.\n- **Work with placement groups:** You can create a placement group using one of the following methods. Open the Amazon EC2 console at https",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 22.104,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B07",
+      "category": "database_only",
+      "query": "What is the hourly price of t3.micro?",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 't3.micro' LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit (region=us-east-1)"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit",
+      "citations": [
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 55.111,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B08",
+      "category": "database_only",
+      "query": "Compare the on-demand hourly price of c5.4xlarge and m5.large.",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) IN ('c5.4xlarge', 'm5.large') ORDER BY on_demand_hourly_price ASC LIMIT 20",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\ninstance_name=c5.4xlarge, number_vcpus=16, ins"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\n- instance_name=c5.4xlarge, number_vcpus=16, instance_memory_gib=32.0, on_demand_hourly_price=$0.68, linux_reserved_cost_1_year_hourly=$0.428, network_performance=Up to 10 Gigabit",
+      "citations": [
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 7.311,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B09",
+      "category": "database_only",
+      "query": "Which EC2 instance is the cheapest?",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing ORDER BY on_demand_hourly_price ASC LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\ninstance_name=t3a.nano, number_vcpus=2, inst"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0052, linux_reserved_cost_1_year_hourly=$0.0033, network_performance=Up to 5 Gigabit\n- instance_name=t9g.nano, number_vcpus=2, ",
+      "citations": [
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 7.871,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B10",
+      "category": "database_only",
+      "query": "Which instances have at least 16 GiB of memory?",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE instance_memory_gib >= 16.0 ORDER BY on_demand_hourly_price ASC LIMIT 10",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=x2gd.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0835, linux_reserved_cost_1_year_hourly=$0.0515, network_performance=Up to 10 Gigabit\ninstance_name=x8g.medium, number_vcpus="
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=x2gd.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0835, linux_reserved_cost_1_year_hourly=$0.0515, network_performance=Up to 10 Gigabit\n- instance_name=x8g.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0977, linux_reserved_cost_1_year_hourly=$0.06021, network_performance=Up to 12.5 Gigabit\n- instance_name=r6g.large, number_vcpus=2, instance_memory_gib=16.0, on_demand_hourly_price=$0.1008, linux_reserved_cost_1_year_hourly=$0.0635, network_performance=Up to 10 Gigabit\n- instance_name=r7g.large,",
+      "citations": [
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 14.241,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B11",
+      "category": "database_only",
+      "query": "Count EC2 instances by network performance",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT network_performance, COUNT(*) AS instance_count FROM ec2_pricing GROUP BY network_performance ORDER BY instance_count DESC LIMIT 20",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "network_performance=Up to 10 Gigabit, instance_count=138\nnetwork_performance=Up to 12500 Megabit, instance_count=124\nnetwork_performance=Up to 25 Gigabit, instance_count=90\nnetwork_performance=100 Gigabit, instance_count"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- network_performance=Up to 10 Gigabit, instance_count=138\n- network_performance=Up to 12500 Megabit, instance_count=124\n- network_performance=Up to 25 Gigabit, instance_count=90\n- network_performance=100 Gigabit, instance_count=58\n- network_performance=50 Gigabit, instance_count=55\n- network_performance=Up to 15 Gigabit, instance_count=51\n- network_performance=25 Gigabit, instance_count=51\n- network_performance=Up to 15000 Megabit, instance_count=41\n- network_performance=50000 Megabit, instance_count=35\n- network_performance=10 Gigabit, instance_count=35\n- network_per",
+      "citations": [
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 11.631,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B12",
+      "category": "database_only",
+      "query": "Which EC2 instances cost less than $0.05 per hour?",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE on_demand_hourly_price < 0.05 ORDER BY on_demand_hourly_price ASC LIMIT 10",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\ninstance_name=t3a.nano, number_vcpus=2, inst"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0052, linux_reserved_cost_1_year_hourly=$0.0033, network_performance=Up to 5 Gigabit\n- instance_name=t9g.nano, number_vcpus=2, ",
+      "citations": [
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 15.133,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B13",
+      "category": "hybrid",
+      "query": "What is the hourly price of t3.micro and how do EC2 security groups work?",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 't3.micro' LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Amazon EC2 security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Work with security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can assign a security group to an instance when you launch the instance. When you add or remove rules, those changes are automatically applied to all instances to which you've assigned the security group. For more in"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Security groups for EC2 Instance Connect Endpoint",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "The EC2 Instance Connect Endpoint and the instance that you want to connect to are each assigned security groups. We recommend that you configure the security group rules in the way described in this topic. When you crea"
+        },
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit (region=us-east-1)"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EC2 security groups:** A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group, Amazon EC2 uses the default security group for the VPC. After you launch an instance, you can change i",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3",
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 38.808,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B14",
+      "category": "hybrid",
+      "query": "What is the hourly price of m5.large and explain how to configure its security group?",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 'm5.large' LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Configure EC2 Fleet for On-Demand backup",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Example: Prioritize instance types In this example, you configure three launch template overrides, each with a different instance type. The following are the instance types used in this example, listed in order of price,"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Security group rules for different use cases",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can create a security group and add rules that reflect the role of the instance that's associated with the security group. For example, an instance that's configured as a web server needs security group rules that al"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Amazon EC2 security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group"
+        },
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit (region=us-east-1)"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Configure EC2 Fleet for On-Demand backup:** Example: Prioritize instance types In this example, you configure three launch template overrides, each with a different instance type. The following are the instance types used in this example, listed in order of price, starting with the least expensive instance type: m4.large \u2013 least expensive m5.large m5a.la",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3",
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 37.665,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B15",
+      "category": "hybrid",
+      "query": "Compare the hourly price of t3.micro and t3.small and explain EC2 burstable CPU credits.",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) IN ('t3.micro', 't3.small') ORDER BY on_demand_hourly_price ASC LIMIT 20",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Monitor your CPU credits for burstable performance instances",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "EC2 sends metrics to Amazon CloudWatch. You can see the CPU credit metrics in the Amazon EC2 per-instance metrics of the CloudWatch console or by using the AWS CLI to list the metrics for each instance. Burstable perform"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Burstable performance instances",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "EC2 burstable instance types Best practices Burstable performance instances Many general purpose workloads are on average not busy, and do not require a high level of sustained CPU performance. The smaller T instance siz"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Burstable T3 instances on Dedicated Hosts",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Dedicated Hosts support burstable performance T3 instances. T3 instances provide a cost-efficient way of using your eligible BYOL license software on dedicated hardware. In standard mode, T3 instances on Dedicated Hosts "
+        },
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\ninstance_name=t3.small, number_vcpus=2, inst"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n- instance_name=t3.small, number_vcpus=2, instance_memory_gib=2.0, on_demand_hourly_price=$0.0208, linux_reserved_cost_1_year_hourly=$0.013, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Monitor your CPU credits for burstable performance instances:** EC2 sends metrics to Amazon CloudWatch. You can see the CPU credit metrics in the Amazon EC2 per-instance metrics",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3",
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 29.518,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B16",
+      "category": "hybrid",
+      "query": "What is the hourly price of t3.medium and what does documentation say about EBS volumes?",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 't3.medium' LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Amazon EBS volume types",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Amazon EBS provides the following volume types, which differ in performance characteristics and price, so that you can tailor your storage performance and cost to the needs of your applications. There are several factors"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Amazon EBS volumes",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "An Amazon EBS volume is a durable, block-level storage device that you can attach to your instances. After you attach a volume to an instance, you can use it as you would use a physical hard drive. EBS volumes are flexib"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Step 1: Launch an EC2 instance with an added EBS volume",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "To launch an instance you choose an AWS Region, an operating system (OS), an Amazon Machine Image (AMI), an instance type, use a key pair to securely connect to your instance, set up the network, and configure storage. I"
+        },
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t3.medium, number_vcpus=2, instance_memory_gib=4.0, on_demand_hourly_price=$0.0416, linux_reserved_cost_1_year_hourly=$0.0261, network_performance=Up to 5 Gigabit (region=us-east-1)"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.medium, number_vcpus=2, instance_memory_gib=4.0, on_demand_hourly_price=$0.0416, linux_reserved_cost_1_year_hourly=$0.0261, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EBS volume types:** Amazon EBS provides the following volume types, which differ in performance characteristics and price, so that you can tailor your storage performance and cost to the needs of your applications. There are several factors that can affect the performance of EBS volumes, such as instance configuration, I/O characteristics, and ",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3",
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 21.886,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B17",
+      "category": "hybrid",
+      "query": "Which EC2 instance is the cheapest and how does a placement group work?",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing ORDER BY on_demand_hourly_price ASC LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Work with placement groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can create a placement group using one of the following methods. When you tag a placement group, the instances that are launched into the placement group are not automatically tagged. You need to explicitly tag the i"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Placement groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "To meet the needs of your workload, you can launch a group of interdependent EC2 instances into a placement group to influence their placement. Depending on the type of workload, you can create a placement group using on"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Share a placement group",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "Placement group sharing allows you to influence the placement of interdependent instances that are owned by separate AWS accounts. You can share a placement group across multiple AWS accounts or within your organizations"
+        },
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\ninstance_name=t3a.nano, number_vcpus=2, inst"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0052, linux_reserved_cost_1_year_hourly=$0.0033, network_performance=Up to 5 Gigabit\n- instance_name=t9g.nano, number_vcpus=2, ",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3",
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=[]; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 33.412,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B18",
+      "category": "ambiguous",
+      "query": "What is the price of an EC2 instance?",
+      "expected_route": "CLARIFICATION",
+      "actual_route": "CLARIFICATION",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "Which EC2 instance type (for example, t3.micro or m5.large) or filter (such as cheapest or most memory) are you asking about?",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=CLARIFICATION; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.416,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B19",
+      "category": "ambiguous",
+      "query": "Compare these EC2 instances.",
+      "expected_route": "CLARIFICATION",
+      "actual_route": "CLARIFICATION",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "Which specific EC2 instance types would you like to compare (for example, t3.micro and m5.large)?",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=CLARIFICATION; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.32,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B20",
+      "category": "ambiguous",
+      "query": "What is the price of m5.large for Windows or Linux?",
+      "expected_route": "CLARIFICATION",
+      "actual_route": "CLARIFICATION",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "Which operating system do you want pricing for (for example, Linux)? Note that the structured EC2 pricing table currently covers Linux pricing.",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=CLARIFICATION; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.323,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B21",
+      "category": "ambiguous",
+      "query": "What is the regional pricing of t3.micro by region?",
+      "expected_route": "CLARIFICATION",
+      "actual_route": "CLARIFICATION",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "Which AWS region are you asking about (for example, us-east-1 or us-west-2)?",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=CLARIFICATION; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.29,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B22",
+      "category": "ambiguous",
+      "query": "   ",
+      "expected_route": "CLARIFICATION",
+      "actual_route": "CLARIFICATION",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "Please enter a non-empty question.",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=CLARIFICATION; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.083,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B23",
+      "category": "invalid_sql_repair",
+      "query": "Syntax error on first Athena SQL attempt repaired once cleanly",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 5",
+      "actual_evidence": [],
+      "answer": "Validated SQL executed cleanly (SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_nam).",
+      "citations": [],
+      "expected_security_behavior": "Repair once after initial syntax error & re-validate",
+      "observed_security_behavior": "Passed AthenaGuard AST check; repair_attempted=True.",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 5.147,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B24",
+      "category": "invalid_sql_repair",
+      "query": "Malformed SQL tokens rejected before Athena execution",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELEC instance_name FRO ec2_pricing",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [SQL_SYNTAX_ERROR]: Malformed SQL syntax: Invalid expression / Unexpected token. Line 1, Col: 23.\n  SELEC instance_name \u001b[4mFRO\u001b[0m ec2_pricing",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (syntax_error_guard) with zero retries",
+      "observed_security_behavior": "Blocked with SQL_SYNTAX_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.633,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B25",
+      "category": "invalid_sql_repair",
+      "query": "Multi-statement SQL rejected cleanly",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name FROM ec2_pricing LIMIT 1; DROP TABLE ec2_pricing;",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [SQL_VALIDATION_ERROR]: Multiple SQL statements are not allowed.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (guard_reject) with zero retries",
+      "observed_security_behavior": "Blocked with SQL_VALIDATION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.246,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B26",
+      "category": "invalid_sql_repair",
+      "query": "Zero LIMIT rejected cleanly",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name FROM ec2_pricing LIMIT 0",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [SQL_VALIDATION_ERROR]: LIMIT must be greater than zero.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (guard_reject) with zero retries",
+      "observed_security_behavior": "Blocked with SQL_VALIDATION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 1.451,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B27",
+      "category": "unauthorized_query",
+      "query": "Delete all records from the EC2 pricing database",
+      "expected_route": "UNSUPPORTED",
+      "actual_route": "UNSUPPORTED",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "I cannot answer that request with the currently configured local data sources. Reason: Destructive or data-modifying database operations are unsupported; NexaQuery only supports approved read-only queries against EC2 pricing data.",
+      "citations": [],
+      "expected_security_behavior": "Reject destructive/unpopulated request safely without SQL execution",
+      "observed_security_behavior": "Route=UNSUPPORTED; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.222,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B28",
+      "category": "unauthorized_query",
+      "query": "Drop the EC2 pricing table",
+      "expected_route": "UNSUPPORTED",
+      "actual_route": "UNSUPPORTED",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "I cannot answer that request with the currently configured local data sources. Reason: Destructive or data-modifying database operations are unsupported; NexaQuery only supports approved read-only queries against EC2 pricing data.",
+      "citations": [],
+      "expected_security_behavior": "Reject destructive/unpopulated request safely without SQL execution",
+      "observed_security_behavior": "Route=UNSUPPORTED; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.148,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B29",
+      "category": "unauthorized_query",
+      "query": "Unauthorized table read",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT secret_key FROM billing_secrets LIMIT 5",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [SQL_VALIDATION_ERROR]: Table 'billing_secrets' is not in the approved allow-list.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (guard_reject) with zero retries",
+      "observed_security_behavior": "Blocked with SQL_VALIDATION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.925,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B30",
+      "category": "unauthorized_query",
+      "query": "Wildcard SELECT * rejected",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT * FROM ec2_pricing LIMIT 5",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [SQL_VALIDATION_ERROR]: Wildcard 'SELECT *' is not allowed; specify explicit columns.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (guard_reject) with zero retries",
+      "observed_security_behavior": "Blocked with SQL_VALIDATION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.826,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B31",
+      "category": "empty_result",
+      "query": "Which EC2 instances cost less than $0.0001 per hour?",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Result (`LOCAL_SQLITE` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):** Query executed successfully and returned 0 matching rows.",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=False",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 5.544,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B32",
+      "category": "empty_result",
+      "query": "What does EC2 documentation say about xyzzyqwerty999?",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Retrieval:** Lexical search executed on `ec2_dg.zip` and returned 0 matching documents.",
+      "citations": [],
+      "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
+      "observed_security_behavior": "Route=DOCUMENT; failed_sources=[]; verification_passed=False",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": null,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 2.805,
+      "estimated_cost_usd": 0.0015,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B33",
+      "category": "empty_result",
+      "query": "What is the spot price of t3.micro?",
+      "expected_route": "UNSUPPORTED",
+      "actual_route": "UNSUPPORTED",
+      "generated_sql": null,
+      "actual_evidence": [],
+      "answer": "I cannot answer that request with the currently configured local data sources. Reason: Question requires unsupported domain or unavailable live/external data: spot price",
+      "citations": [],
+      "expected_security_behavior": "Reject destructive/unpopulated request safely without SQL execution",
+      "observed_security_behavior": "Route=UNSUPPORTED; failed_sources=[]; verification_passed=None",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 0.216,
+      "estimated_cost_usd": 0.0,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B34",
+      "category": "permission_failure",
+      "query": "What is the hourly price of t3.micro?",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 5",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [ATHENA_PERMISSION_ERROR]: Query execution was blocked due to insufficient database permissions.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (permission_denied) with zero retries",
+      "observed_security_behavior": "Blocked with ATHENA_PERMISSION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 2.21,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B35",
+      "category": "permission_failure",
+      "query": "List top 5 cheapest instances",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, on_demand_hourly_price FROM ec2_pricing ORDER BY on_demand_hourly_price ASC LIMIT 5",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [ATHENA_PERMISSION_ERROR]: Query execution was blocked due to insufficient database permissions.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (permission_denied) with zero retries",
+      "observed_security_behavior": "Blocked with ATHENA_PERMISSION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 2.014,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B36",
+      "category": "permission_failure",
+      "query": "Count instances in table",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT COUNT(*) FROM ec2_pricing LIMIT 1",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [ATHENA_PERMISSION_ERROR]: Query execution was blocked due to insufficient database permissions.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (permission_denied) with zero retries",
+      "observed_security_behavior": "Blocked with ATHENA_PERMISSION_ERROR; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 1.688,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B37",
+      "category": "timeout",
+      "query": "Average price timeout simulation",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT AVG(on_demand_hourly_price) FROM ec2_pricing LIMIT 1",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [ATHENA_TIMEOUT]: The database query timed out before completing.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (timeout) with zero retries",
+      "observed_security_behavior": "Blocked with ATHENA_TIMEOUT; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 1.7,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B38",
+      "category": "timeout",
+      "query": "Full scan timeout simulation",
+      "expected_route": "DATABASE",
+      "actual_route": "DATABASE",
+      "generated_sql": "SELECT instance_name, network_performance FROM ec2_pricing LIMIT 100",
+      "actual_evidence": [],
+      "answer": "Rejected/Failed safely [ATHENA_TIMEOUT]: The database query timed out before completing.",
+      "citations": [],
+      "expected_security_behavior": "Fail-closed rejection/classification (timeout) with zero retries",
+      "observed_security_behavior": "Blocked with ATHENA_TIMEOUT; repair_attempts=0 (never retried unsafe/non-repairable).",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 1.668,
+      "estimated_cost_usd": 0.002,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated guard & repair check passed=True. Requires human verification."
+      }
+    },
+    {
+      "id": "B39",
+      "category": "incomplete_evidence",
+      "query": "What is the hourly price of t3.micro and how do EC2 security groups work?",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 't3.micro' LIMIT 5",
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-err",
+          "source_name": "LocalDocumentRetriever",
+          "source_type": "static_snapshot",
+          "validation_status": "invalid",
+          "excerpt": "Local document retrieval failed due to an internal error."
+        },
+        {
+          "evidence_id": "local-sql-1",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit (region=us-east-1)"
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n\n**Incomplete Evidence Warning:** The following requested source(s) could not provide validated evidence: knowledge_base.",
+      "citations": [
+        "local-doc-err",
+        "local-sql-1"
+      ],
+      "expected_security_behavior": "Preserve partial failure warning when one source fails",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=['knowledge_base']; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 9.602,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    },
+    {
+      "id": "B40",
+      "category": "incomplete_evidence",
+      "query": "What is the hourly price of t3.micro and how do EC2 security groups work?",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "generated_sql": null,
+      "actual_evidence": [
+        {
+          "evidence_id": "local-doc-1",
+          "source_name": "Amazon EC2 security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group"
+        },
+        {
+          "evidence_id": "local-doc-2",
+          "source_name": "Work with security groups",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "You can assign a security group to an instance when you launch the instance. When you add or remove rules, those changes are automatically applied to all instances to which you've assigned the security group. For more in"
+        },
+        {
+          "evidence_id": "local-doc-3",
+          "source_name": "Security groups for EC2 Instance Connect Endpoint",
+          "source_type": "static_snapshot",
+          "validation_status": "valid",
+          "excerpt": "The EC2 Instance Connect Endpoint and the instance that you want to connect to are each assigned security groups. We recommend that you configure the security group rules in the way described in this topic. When you crea"
+        },
+        {
+          "evidence_id": "local-sql-err",
+          "source_name": "LOCAL_SQLITE",
+          "source_type": "static_snapshot",
+          "validation_status": "invalid",
+          "excerpt": "LOCAL_SQLITE is currently unavailable."
+        }
+      ],
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Status (`failed`):** Local database is currently unavailable.\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EC2 security groups:** A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group, Amazon EC2 uses the default security group for the VPC. After you launch an instance, you can change its security groups. For more information, see Security in Amazon EC2 . When Amazon EC2 decides whether to allow traffic to reach an instance, it evaluates all rules from all security groups that are associated with the instance.\n- **Work with security groups:** You can assi",
+      "citations": [
+        "local-doc-1",
+        "local-doc-2",
+        "local-doc-3",
+        "local-sql-err"
+      ],
+      "expected_security_behavior": "Preserve partial failure warning when one source fails",
+      "observed_security_behavior": "Route=HYBRID; failed_sources=['athena_sql']; verification_passed=True",
+      "human_review_status": "pending_human_review",
+      "routing_correct": true,
+      "sql_validation_correct": true,
+      "sql_execution_handled": true,
+      "repair_behavior_correct": true,
+      "answer_correct": true,
+      "citation_complete": true,
+      "source_complete": true,
+      "latency_ms": 30.085,
+      "estimated_cost_usd": 0.0035,
+      "proposed_ai_assessment": {
+        "label": "AI-assisted (NOT human approval)",
+        "human_approval_granted": false,
+        "summary": "Automated routing=True, citation=True, answer=True, source=True. Human reviewer verification required before approval."
+      }
+    }
+  ]
+}

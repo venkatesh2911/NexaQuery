@@ -23,7 +23,11 @@ if str(LOCAL_RUNTIME_DIR) not in sys.path:
 from utils import clear_input, show_empty_container, show_footer  # noqa: E402
 from feedback import save_feedback, summarize_feedback  # noqa: E402
 
-from answer_generator import inspect_local_llm_runtime  # noqa: E402
+from answer_generator import (  # noqa: E402
+    get_cloud_llm_config,
+    inspect_local_llm_runtime,
+    list_installed_ollama_models,
+)
 from auth import (  # noqa: E402
     AuthError,
     Permission,
@@ -35,15 +39,28 @@ from auth import (  # noqa: E402
     verify_cloud_identity,
 )
 from security import (  # noqa: E402
+    PROFILE_LOCAL_AWS_COMPATIBLE,
+    get_operating_profile,
+    get_profile_banner,
     get_validated_execution_mode,
+    inspect_aws_runtime_status,
     redact_error_details,
     validate_aws_runtime_config,
 )
+from object_storage import LocalObjectStorageProvider  # noqa: E402
+from service_interfaces import resolve_profile_registry  # noqa: E402
 from cloud_profile import (  # noqa: E402
     apply_streamlit_secrets_to_env,
     is_streamlit_cloud_profile,
     resolve_native_streamlit_user_role,
     validate_streamlit_cloud_config,
+)
+from workspace_db import WorkspaceDatabaseError, WorkspaceDatabaseManager  # noqa: E402
+from workspace_docs import DocumentIngestionError, WorkspaceDocumentManager  # noqa: E402
+from workspace_store import (  # noqa: E402
+    WorkspaceAccessError,
+    WorkspaceStore,
+    WorkspaceValidationError,
 )
 
 apply_streamlit_secrets_to_env()
@@ -99,10 +116,31 @@ def get_response(user_input, session_id):
     if mode == "LOCAL":
         process_local_query = _load_local_engine_attr("process_local_query")
 
+        ws_store = _get_workspace_store()
+        actor_id = _current_actor_id()
+        ws_id = st.session_state.get("active_workspace_id")
+        db_conn_id = st.session_state.get("active_workspace_db_conn_id") or None
+        user_settings = st.session_state.get("user_settings") or {}
+        history: List[Dict[str, str]] = []
+        past_q = st.session_state.get("questions") or []
+        past_a = st.session_state.get("answers") or []
+        max_turns = int(user_settings.get("max_history_turns", 6) or 6)
+        for q_item, a_item in list(zip(past_q, past_a))[-max_turns:]:
+            history.append({"role": "user", "content": str(q_item)})
+            history.append({"role": "assistant", "content": str(a_item)[:500]})
+
         kwargs = {
             "query": user_input,
             "session_id": session_id,
             "clarification_state": clar_state,
+            "conversation_history": history,
+            "workspace_id": ws_id,
+            "user_id": actor_id,
+            "workspace_store": ws_store,
+            "workspace_db_conn_id": db_conn_id,
+            "provider_override": user_settings.get("preferred_provider") or None,
+            "model_override": user_settings.get("preferred_model") or None,
+            "temperature_override": user_settings.get("temperature"),
         }
         if get_security_mode() == SecurityMode.PROTECTED_LOCAL:
             kwargs["auth_token"] = st.session_state.get("auth_token")
@@ -156,62 +194,73 @@ def header():
     """
     # --- Set up the page ---
     st.set_page_config(
-        page_title="EC2 Developer Guide & Pricing Chatbot",
-        page_icon=":computer:",
+        page_title="NexaQuery — Hybrid Document & Guarded SQL Chatbot",
+        page_icon=":sparkles:",
         layout="centered",
     )
 
-    # Creating two columns, logo on the left and title on the right
-    col1, col2 = st.columns(
-        [1, 3]
-    )  # The ratio between columns can be adjusted as needed
-
+    col1, col2 = st.columns([1, 5])
     with col1:
-        st.markdown("### ☁️ AWS EC2")
-
+        st.markdown("### NexaQuery")
     with col2:
-        st.markdown("# EC2 Developer Guide & Pricing Chatbot Demo")
+        st.markdown("# NexaQuery — Hybrid Document & Guarded SQL Assistant")
 
-    st.write("#### Ask me about Amazon EC2 in Linux and Pricing Details")
+    st.write(
+        "#### Enterprise Knowledge Base · AthenaGuard Read-Only SQL · NexaQuery Verify"
+    )
     try:
         mode = get_execution_mode()
+        active_profile = get_operating_profile()
+        banner = get_profile_banner(active_profile)
     except ValueError as exc:
         st.error(f"Configuration error: {exc}")
         return
     if mode == "LOCAL":
         runtime_ai = inspect_local_llm_runtime(probe_localhost=False)
-        if runtime_ai.get("configured_provider") == "ollama":
-            model_lbl = runtime_ai.get("model") or "configured model"
-            st.info(
-                f"Execution Mode: **LOCAL** — Answers are generated from retrieved AWS EC2 documentation "
-                f"and read-only pricing database evidence (local Ollama `{model_lbl}` with extractive fallback; "
-                f"unsafe database operations are blocked)."
+        cloud_ai = get_cloud_llm_config()
+        model_lbl = runtime_ai.get("model") or "qwen3.5:0.8b"
+        if is_streamlit_cloud_profile() and not cloud_ai.get("configured"):
+            provider_note = (
+                "Active Model Provider: **Extractive Grounding Only** "
+                "(Cloud LLM not configured; loopback Ollama unreachable on Streamlit Cloud)"
             )
+        elif runtime_ai.get("configured_provider") == "ollama":
+            provider_note = f"Active Model Provider: Local Ollama (`{model_lbl}`)"
+        elif cloud_ai.get("configured"):
+            provider_note = f"Active Model Provider: Cloud HTTPS Endpoint (`{cloud_ai.get('model')}`)"
         else:
-            runtime_note = (
-                "local AI model unavailable — using evidence-grounded extractive answers"
-                if not runtime_ai.get("ollama_cli_installed")
-                else "AI generation falls back to evidence-grounded extractive answers"
+            provider_note = (
+                f"Active Model Provider: Local Ollama (`{model_lbl}` auto-connect) / "
+                "Extractive Fallback"
             )
-            st.info(
-                f"Execution Mode: **LOCAL** — Answers are generated from retrieved AWS EC2 documentation "
-                f"and read-only pricing database evidence ({runtime_note}; unsafe database operations are blocked)."
-            )
+        st.info(
+            f"**{banner}**  \n"
+            f"{provider_note} | Retrieval: `Local Lexical + Workspace BM25` | "
+            f"SQL Backend: `Local SQLite + AthenaGuard`"
+        )
     else:
-        st.info("Execution Mode: **AWS** (Bedrock Agent + Knowledge Base + Athena)")
+        aws_stat = inspect_aws_runtime_status()
+        st.info(
+            f"**{banner}**  \n"
+            f"AWS Status: **{aws_stat['status']}** (`{aws_stat['region']}`) | "
+            f"Architecture: Direct Bedrock KB + Converse + AthenaGuard Action Lambda"
+        )
+        if not aws_stat.get("configured"):
+            warn_fn = getattr(st, "warning", st.info)
+            warn_fn(f"AWS **NOT CONFIGURED**: {aws_stat['reason']}")
     st.caption(
         "Static snapshot dataset (Linux On-Demand/Reserved EC2 pricing & EC2 User Guide; "
-        "dataset license/capture date: UNKNOWN). Zero Spot prices (0.0) are unpopulated/unverified, not free."
+        "dataset license/capture date: UNKNOWN). Zero Spot prices (0.0) are unpopulated/unverified, not free. "
+        "Upload custom documents in Knowledge Base or connect SQLite/PostgreSQL in Databases."
     )
-    with st.expander("Example Questions & Supported Scope"):
+    with st.expander("Sample Prompts & Capabilities"):
         st.markdown(
-            "- **Document (EC2 User Guide):** `How do EC2 security groups work?`\n"
-            "- **Database (Pricing):** `What is the hourly price of t3.micro?`\n"
-            "- **Price Filter:** `Which instances cost less than $0.05 per hour?`\n"
-            "- **Aggregation:** `Count EC2 instances by network performance`\n"
-            "- **Hybrid (Docs + Pricing):** `What is the hourly price of t3.micro and how do security groups work?`\n"
-            "- **Clarification:** `What is the price of an EC2 instance?`\n"
-            "- **Unsupported (Honest Rejection):** `What is the spot price of t3.micro?`"
+            "- **General AI & Coding:** `Explain Python decorators with a simple example.`\n"
+            "- **Workspace Documents:** Upload PDF/DOCX/TXT/MD/CSV in **Knowledge Base** and ask questions.\n"
+            "- **Sample EC2 Guide (Document):** `How do EC2 security groups work?`\n"
+            "- **Guarded Pricing SQL (Database):** `What is the hourly price of t3.micro?` | `Count EC2 instances by network performance`\n"
+            "- **Hybrid (Docs + SQL):** `What is the hourly price of t3.micro and how do security groups work?`\n"
+            "- **Clarification / Safety Refusal:** `What is the price of an EC2 instance?` | `What is the spot price of t3.micro?`"
         )
     st.write("-----")
 
@@ -388,6 +437,18 @@ def _format_answer_and_sources(response_output: Dict[str, Any]) -> tuple[str, st
 
     route_info = response_output.get("route") or {}
     route_name = route_info.get("route", "UNKNOWN") if isinstance(route_info, dict) else "UNKNOWN"
+
+    # For GENERAL_CHAT, present conversational model answer without misleading EC2 source warnings
+    if route_name == "GENERAL_CHAT":
+        ai_prov = response_output.get("ai_provider") or {}
+        if ai_prov.get("inference_executed") and ai_prov.get("model"):
+            src_note = (
+                f"\n\n**Model Response:** `{ai_prov.get('active_provider')}` / `{ai_prov.get('model')}` "
+                "(direct conversational AI; no external document or SQL sources invoked)"
+            )
+        else:
+            src_note = "\n\n**Model Status:** Conversational AI model unavailable."
+        return "**Answer:**\n\n" + raw_answer, src_note, detail_items
 
     # For CLARIFICATION / UNSUPPORTED or answers without structured evidence, show clean answer directly
     if route_name in ("CLARIFICATION", "UNSUPPORTED") or not detail_items:
@@ -789,6 +850,11 @@ def show_message():
             st.session_state.questions.append(user_input)
             st.session_state.answers.append(answer + source_title + meta_footer)
             st.session_state.answer_details.append(detail_items)
+            _persist_chat_turn(
+                user_input=user_input,
+                assistant_text=answer + source_title + meta_footer,
+                response_output=response_output,
+            )
 
     if st.session_state["answers"]:
         details_list = st.session_state.get("answer_details") or []
@@ -1075,6 +1141,9 @@ def _enforce_ui_authentication() -> bool:
     password = st.text_input("Password", type="password", key="login_password")
     submitted = st.button("Sign In", key="btn_signin")
     if submitted:
+        if not (username or "").strip() or not password:
+            st.warning("Please enter both username and password.")
+            return False
         try:
             new_token = svc.authenticate(username, password)
             st.session_state["auth_token"] = new_token
@@ -1323,6 +1392,562 @@ def _render_operator_recovery_panel() -> None:
                 st.error(f"Recovery verification failed: {redact_error_details(exc)}")
 
 
+def _current_actor_id() -> str:
+    sess = st.session_state.get("_auth_session")
+    if sess is not None and getattr(sess, "username", None):
+        return str(sess.username)
+    sid = str(st.session_state.get("session_id") or "local").strip()
+    return f"demo-{sid}"
+
+
+def _get_workspace_store() -> WorkspaceStore:
+    configured_path = os.environ.get("NEXAQUERY_WORKSPACE_DB_PATH", "").strip()
+    cached = st.session_state.get("_workspace_store")
+    cached_path = st.session_state.get("_workspace_store_path", "")
+    if cached is None or cached_path != configured_path:
+        try:
+            cached = WorkspaceStore()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Shared Postgres workspace store unavailable (%s); using local SQLite workspace store.",
+                redact_error_details(exc),
+            )
+            fallback_path = Path(configured_path) if configured_path else (APP_DIR.parent.parent / ".nexaquery_workspace.db")
+            cached = WorkspaceStore(db_path=fallback_path)
+        st.session_state["_workspace_store"] = cached
+        st.session_state["_workspace_store_path"] = configured_path
+    return cached
+
+
+def _hydrate_conversation(store: WorkspaceStore, user_id: str, conv_id: str) -> None:
+    msgs = store.list_messages(user_id, conv_id)
+    questions: List[str] = []
+    answers: List[str] = []
+    details: List[List[Dict[str, Any]]] = []
+    pending_q: str = ""
+    for m in msgs:
+        if m["role"] == "user":
+            pending_q = m["content"]
+        elif m["role"] == "assistant":
+            questions.append(pending_q or "(Previous message)")
+            answers.append(m["content"])
+            details.append(m.get("citations") or [])
+            pending_q = ""
+    st.session_state.questions = questions
+    st.session_state.answers = answers
+    st.session_state.answer_details = details
+
+
+def _persist_chat_turn(
+    *,
+    user_input: str,
+    assistant_text: str,
+    response_output: Dict[str, Any],
+) -> None:
+    try:
+        store = _get_workspace_store()
+        user_id = _current_actor_id()
+        ws_id = st.session_state.get("active_workspace_id")
+        conv_id = st.session_state.get("active_conversation_id")
+        if not ws_id:
+            ws = store.ensure_default_workspace(user_id)
+            ws_id = ws["workspace_id"]
+            st.session_state["active_workspace_id"] = ws_id
+        if not conv_id:
+            conv = store.create_conversation(user_id, ws_id, title=user_input[:60])
+            conv_id = conv["conversation_id"]
+            st.session_state["active_conversation_id"] = conv_id
+        else:
+            conv = store.get_conversation(user_id, conv_id)
+            if conv.get("title") == "New Chat" and user_input.strip():
+                store.rename_conversation(user_id, conv_id, user_input.strip()[:60])
+
+        store.append_message(user_id, conv_id, "user", user_input)
+        route_info = response_output.get("route") or {}
+        route_name = route_info.get("route", "") if isinstance(route_info, dict) else ""
+        ev_list = response_output.get("evidence") or []
+        sql_ref = ""
+        for ev in ev_list:
+            if isinstance(ev, dict) and ev.get("sql_query_reference"):
+                sql_ref = str(ev["sql_query_reference"])
+                break
+        ver_info = (response_output.get("grounding") or {}).get("verification") or {}
+        store.append_message(
+            user_id,
+            conv_id,
+            "assistant",
+            assistant_text,
+            route=route_name,
+            citations=ev_list if isinstance(ev_list, list) else [],
+            sql_executed=sql_ref,
+            verification=ver_info if isinstance(ver_info, dict) else {},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to persist workspace conversation turn: %s", redact_error_details(exc))
+
+
+def _ensure_workspace_session() -> tuple[WorkspaceStore, str, Dict[str, Any]]:
+    store = _get_workspace_store()
+    user_id = _current_actor_id()
+    ws_list = store.list_workspaces(user_id)
+    if not ws_list:
+        ws = store.ensure_default_workspace(user_id)
+        ws_list = [ws]
+
+    active_ws_id = st.session_state.get("active_workspace_id")
+    if not active_ws_id or all(w["workspace_id"] != active_ws_id for w in ws_list):
+        active_ws_id = ws_list[0]["workspace_id"]
+        st.session_state["active_workspace_id"] = active_ws_id
+
+    convs = store.list_conversations(user_id, active_ws_id)
+    active_conv_id = st.session_state.get("active_conversation_id")
+    if not active_conv_id or all(c["conversation_id"] != active_conv_id for c in convs):
+        empty_new = next((c for c in convs if c["title"] == "New Chat" and not store.list_messages(user_id, c["conversation_id"], limit=1)), None)
+        if empty_new is None:
+            empty_new = store.create_conversation(user_id, active_ws_id, title="New Chat")
+        active_conv_id = empty_new["conversation_id"]
+        st.session_state["active_conversation_id"] = active_conv_id
+        st.session_state["sidebar_conv_select"] = active_conv_id
+
+    if "user_settings" not in st.session_state:
+        st.session_state["user_settings"] = store.get_user_settings(user_id)
+
+    active_ws = next(w for w in ws_list if w["workspace_id"] == active_ws_id)
+    return store, user_id, active_ws
+
+
+def _render_workspace_sidebar(store: WorkspaceStore, user_id: str, active_ws: Dict[str, Any]) -> None:
+    if "_pending_sidebar_ws_select" in st.session_state:
+        st.session_state["sidebar_ws_select"] = st.session_state.pop("_pending_sidebar_ws_select")
+    if "_pending_sidebar_conv_select" in st.session_state:
+        st.session_state["sidebar_conv_select"] = st.session_state.pop("_pending_sidebar_conv_select")
+    st.sidebar.markdown("### Workspaces & Chats")
+    ws_list = store.list_workspaces(user_id)
+    ws_counts: Dict[str, int] = {}
+    for w in ws_list:
+        ws_counts[w["name"]] = ws_counts.get(w["name"], 0) + 1
+    ws_labels = {
+        w["workspace_id"]: (
+            f"{w['name']} ({w['workspace_id'][-4:]})" if ws_counts.get(w["name"], 0) > 1 else w["name"]
+        )
+        for w in ws_list
+    }
+    ws_ids = list(ws_labels.keys())
+    cur_idx = ws_ids.index(active_ws["workspace_id"]) if active_ws["workspace_id"] in ws_ids else 0
+    chosen_ws = st.sidebar.selectbox(
+        "Active Workspace",
+        options=ws_ids,
+        index=cur_idx,
+        format_func=lambda wid: ws_labels.get(wid, wid),
+        key="sidebar_ws_select",
+    )
+    if chosen_ws != active_ws["workspace_id"]:
+        st.session_state["active_workspace_id"] = chosen_ws
+        st.session_state.pop("active_conversation_id", None)
+        st.session_state.pop("active_workspace_db_conn_id", None)
+        st.rerun()
+
+    with st.sidebar.expander("Manage Workspaces", expanded=False):
+        new_ws_name = st.text_input("New workspace name", key="new_ws_name_input")
+        if st.button("Create Workspace", key="create_ws_btn"):
+            try:
+                created = store.create_workspace(user_id, new_ws_name)
+                st.session_state["active_workspace_id"] = created["workspace_id"]
+                st.session_state["_pending_sidebar_ws_select"] = created["workspace_id"]
+                st.session_state.pop("active_conversation_id", None)
+                st.session_state.pop("_pending_sidebar_conv_select", None)
+                st.success(f"Created '{created['name']}'.")
+                st.rerun()
+            except WorkspaceValidationError as exc:
+                st.error(str(exc))
+
+    if st.sidebar.button("+ New Chat", key="sidebar_new_chat_btn", width="stretch"):
+        conv = store.create_conversation(user_id, active_ws["workspace_id"], title="New Chat")
+        st.session_state["active_conversation_id"] = conv["conversation_id"]
+        st.session_state["_pending_sidebar_conv_select"] = conv["conversation_id"]
+        st.session_state.questions = []
+        st.session_state.answers = []
+        st.session_state.answer_details = []
+        st.session_state.clarification_state = None
+        st.rerun()
+
+    search_q = st.sidebar.text_input("Search conversations", key="sidebar_conv_search")
+    convs = store.list_conversations(user_id, active_ws["workspace_id"], search_query=search_q)
+    if convs:
+        title_counts: Dict[str, int] = {}
+        for c in convs:
+            title_counts[c["title"]] = title_counts.get(c["title"], 0) + 1
+        conv_labels = {
+            c["conversation_id"]: (
+                f"{c['title']} ({c['conversation_id'][-4:]})"
+                if title_counts.get(c["title"], 0) > 1
+                else c["title"]
+            )
+            for c in convs
+        }
+        conv_ids = list(conv_labels.keys())
+        cur_conv = st.session_state.get("active_conversation_id")
+        c_idx = conv_ids.index(cur_conv) if cur_conv in conv_ids else 0
+        chosen_conv = st.sidebar.selectbox(
+            "Conversations",
+            options=conv_ids,
+            index=c_idx,
+            format_func=lambda cid: conv_labels.get(cid, cid),
+            key="sidebar_conv_select",
+        )
+        if chosen_conv != cur_conv:
+            st.session_state["active_conversation_id"] = chosen_conv
+            _hydrate_conversation(store, user_id, chosen_conv)
+            st.rerun()
+
+        with st.sidebar.expander("Rename / Delete Chat", expanded=False):
+            rename_title = st.text_input("Chat title", value=conv_labels.get(chosen_conv, ""), key="rename_conv_input")
+            col_r1, col_r2 = st.columns(2)
+            with col_r1:
+                if st.button("Rename", key="rename_conv_btn"):
+                    try:
+                        store.rename_conversation(user_id, chosen_conv, rename_title)
+                        st.rerun()
+                    except WorkspaceValidationError as exc:
+                        st.error(str(exc))
+            with col_r2:
+                if st.button("Delete", key="delete_conv_btn"):
+                    store.delete_conversation(user_id, chosen_conv)
+                    st.session_state.pop("active_conversation_id", None)
+                    st.rerun()
+
+    conns = store.list_db_connections(user_id, active_ws["workspace_id"])
+    db_options = [""] + [c["conn_id"] for c in conns]
+    db_labels = {"": "Built-in EC2 Pricing SQLite"}
+    for c in conns:
+        db_labels[c["conn_id"]] = f"{c['name']} ({c['db_type']})"
+    cur_db = st.session_state.get("active_workspace_db_conn_id", "")
+    db_idx = db_options.index(cur_db) if cur_db in db_options else 0
+    chosen_db = st.sidebar.selectbox(
+        "Active SQL Target",
+        options=db_options,
+        index=db_idx,
+        format_func=lambda cid: db_labels.get(cid, cid),
+        key="sidebar_db_target",
+    )
+    st.session_state["active_workspace_db_conn_id"] = chosen_db
+
+
+def _render_knowledge_base_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[str, Any]) -> None:
+    st.subheader(f"Workspace Knowledge Base — {active_ws['name']}")
+    st.caption(
+        "Upload PDF, DOCX, TXT, Markdown, or CSV files (max 10 MB). Documents are isolated to this workspace. "
+        "The built-in EC2 Developer Guide sample knowledge base remains available."
+    )
+    try:
+        obj_store = LocalObjectStorageProvider() if get_operating_profile() == PROFILE_LOCAL_AWS_COMPATIBLE else None
+    except Exception:
+        obj_store = None
+    doc_mgr = WorkspaceDocumentManager(store, object_store=obj_store)
+    uploaded = st.file_uploader(
+        "Upload document to workspace",
+        type=["pdf", "docx", "txt", "md", "markdown", "csv"],
+        key="ws_doc_uploader",
+    )
+    if uploaded is not None and st.button("Ingest & Index Document", key="ws_ingest_btn"):
+        try:
+            res = doc_mgr.ingest_document(
+                user_id, active_ws["workspace_id"], uploaded.name, uploaded.getvalue()
+            )
+            if res.get("duplicate"):
+                st.info(res["message"])
+            else:
+                st.success(res["message"])
+        except (DocumentIngestionError, WorkspaceValidationError) as exc:
+            st.error(str(exc))
+
+    docs = store.list_documents(user_id, active_ws["workspace_id"])
+    if not docs:
+        st.info("No custom documents uploaded in this workspace yet.")
+        return
+    for d in docs:
+        c1, c2, c3 = st.columns([4, 1, 1])
+        with c1:
+            st.markdown(
+                f"**{d['filename']}** (`{d['file_type']}`, {d['chunk_count']} chunks, "
+                f"SHA-256 `{d['sha256'][:12]}...`)"
+            )
+        with c2:
+            if st.button("Re-index", key=f"reindex_{d['doc_id']}"):
+                doc_mgr.reindex_document(user_id, active_ws["workspace_id"], d["doc_id"])
+                st.success(f"Re-indexed {d['filename']}.")
+                st.rerun()
+        with c3:
+            if st.button("Delete", key=f"del_doc_{d['doc_id']}"):
+                doc_mgr.delete_document(user_id, active_ws["workspace_id"], d["doc_id"])
+                st.rerun()
+
+
+def _render_databases_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[str, Any]) -> None:
+    st.subheader(f"Workspace Databases — {active_ws['name']}")
+    st.caption(
+        "Connect an external SQLite or PostgreSQL database in strict read-only mode. "
+        "All queries are validated by AthenaGuard against allowlisted tables/columns and capped at LIMIT 100."
+    )
+    db_mgr = WorkspaceDatabaseManager(store)
+    with st.form("ws_db_connect_form"):
+        conn_name = st.text_input("Connection Name", placeholder="e.g. Sales Analytics DB")
+        db_type = st.selectbox("Database Type", ["sqlite", "postgres"])
+        dsn_input = st.text_input(
+            "Connection Path / DSN (encrypted at rest)",
+            type="password",
+            placeholder="/path/to/data.db or postgresql://user:pass@host/db?sslmode=require",
+        )
+        tables_csv = st.text_input(
+            "Allowlisted Tables (comma-separated, leave blank for all discovered tables)",
+            placeholder="orders, customers",
+        )
+        submitted = st.form_submit_button("Validate & Connect")
+        if submitted:
+            try:
+                allowed = [t.strip() for t in tables_csv.split(",") if t.strip()] or None
+                saved = db_mgr.register_connection(
+                    user_id,
+                    active_ws["workspace_id"],
+                    name=conn_name,
+                    db_type=db_type,
+                    dsn=dsn_input,
+                    allowed_tables=allowed,
+                )
+                st.success(f"Connected '{saved['name']}' with tables: {', '.join(saved['allowed_tables'])}.")
+            except (WorkspaceDatabaseError, WorkspaceValidationError) as exc:
+                st.error(str(exc))
+
+    conns = store.list_db_connections(user_id, active_ws["workspace_id"])
+    if not conns:
+        st.info("No custom workspace databases connected. Built-in EC2 Pricing SQLite is active.")
+        return
+    for c in conns:
+        col_a, col_b = st.columns([5, 1])
+        with col_a:
+            st.markdown(
+                f"**{c['name']}** (`{c['db_type']}`) — Allowlisted tables: `{', '.join(c['allowed_tables'])}`"
+            )
+        with col_b:
+            if st.button("Remove", key=f"del_db_{c['conn_id']}"):
+                store.delete_db_connection(user_id, active_ws["workspace_id"], c["conn_id"])
+                st.rerun()
+
+
+def _render_settings_health_tab(store: WorkspaceStore, user_id: str) -> None:
+    st.subheader("Model Preferences & System Health")
+    settings = store.get_user_settings(user_id)
+    probe_local = not is_streamlit_cloud_profile()
+    llm_status = inspect_local_llm_runtime(probe_localhost=probe_local)
+    cloud_status = get_cloud_llm_config()
+    installed_models = llm_status.get("installed_models") or []
+
+    prov_options = ["", "auto", "ollama", "cloud_openai_compatible", "extractive"]
+    prov_labels = {
+        "": "Runtime Default (Auto Ollama for chat / env default)",
+        "auto": "Auto (Ollama locally if running, else Cloud LLM / extractive)",
+        "ollama": "Local Ollama LLM (all routes)",
+        "cloud_openai_compatible": "Cloud OpenAI-Compatible HTTPS Endpoint",
+        "extractive": "Extractive Only (zero LLM; sample docs/SQL only)",
+    }
+    cur_prov = settings.get("preferred_provider", "")
+    p_idx = prov_options.index(cur_prov) if cur_prov in prov_options else 0
+    sel_prov = st.selectbox(
+        "Answer Generation Mode",
+        prov_options,
+        index=p_idx,
+        format_func=lambda p: prov_labels.get(p, p),
+        key="settings_provider",
+    )
+    default_model = settings.get("preferred_model") or (installed_models[0] if installed_models else "qwen3.5:0.8b")
+    sel_model = st.text_input("Local Ollama Model", value=default_model, key="settings_model")
+    if installed_models:
+        st.caption(f"Discovered local Ollama models: `{', '.join(installed_models)}`")
+    sel_temp = st.slider(
+        "Response Temperature",
+        min_value=0.0,
+        max_value=1.0,
+        step=0.05,
+        value=float(settings.get("temperature", 0.2)),
+        key="settings_temp",
+    )
+    sel_nli = st.checkbox("Enable Independent NLI Claim Verification", value=bool(settings.get("enable_nli", True)), key="settings_nli")
+    sel_turns = st.slider("Multi-turn Context Window (turns)", min_value=1, max_value=12, value=int(settings.get("max_history_turns", 6)), key="settings_turns")
+
+    if st.button("Save Preferences", key="save_user_settings_btn"):
+        updated = store.update_user_settings(
+            user_id,
+            {
+                "preferred_provider": sel_prov,
+                "preferred_model": sel_model,
+                "temperature": sel_temp,
+                "enable_nli": sel_nli,
+                "max_history_turns": sel_turns,
+            },
+        )
+        st.session_state["user_settings"] = updated
+        st.success("Preferences saved.")
+
+    st.info(
+        f"**Profile:** `{get_operating_profile()}` | "
+        f"**Local Ollama:** `{'REACHABLE' if llm_status.get('ollama_api_reachable') else 'UNREACHABLE'}` "
+        f"(`{llm_status.get('endpoint')}`) | **Configured Provider:** `{llm_status.get('configured_provider')}` | "
+        f"**Cloud LLM:** `{cloud_status.get('note')}`"
+    )
+    _render_profile_adapters_and_review_panel()
+    _render_data_sources_panel()
+    _render_operator_recovery_panel()
+
+
+def _render_profile_adapters_and_review_panel() -> None:
+    """Display active profile service adapters and admin manual benchmark review controls."""
+    with st.expander("Operating Profile & Service Adapters", expanded=False):
+        try:
+            reg = resolve_profile_registry(allow_unconfigured_aws_inspect=True)
+            st.caption(reg.banner)
+            st.json(
+                {
+                    "profile": reg.profile,
+                    "is_live_aws": reg.is_live_aws,
+                    "aws_status": reg.aws_status,
+                    "providers": reg.describe_providers(),
+                }
+            )
+        except Exception as exc:
+            st.error(f"Could not inspect service adapters: {redact_error_details(exc)}")
+
+    sec_mode = get_security_mode()
+    auth_sess = st.session_state.get("_auth_session")
+    if is_streamlit_cloud_profile():
+        can_review = (
+            auth_sess is not None
+            and Permission.FEEDBACK_REVIEW in ROLE_PERMISSIONS.get(auth_sess.role, frozenset())
+        )
+    else:
+        can_review = (
+            sec_mode != SecurityMode.PROTECTED_LOCAL
+            or (
+                auth_sess is not None
+                and Permission.FEEDBACK_REVIEW in ROLE_PERMISSIONS.get(auth_sess.role, frozenset())
+            )
+        )
+    if not can_review:
+        return
+
+    eval_dir = APP_DIR.parent.parent / "evaluation"
+    if str(eval_dir) not in sys.path:
+        sys.path.insert(0, str(eval_dir))
+    try:
+        from benchmark_review import (  # type: ignore
+            DuplicateReviewError,
+            UnauthenticatedReviewerError,
+            export_review_results,
+            generate_manual_review_sheet_markdown,
+            load_benchmark_with_review,
+            record_human_review_decision,
+            summarize_manual_review,
+        )
+    except Exception:
+        return
+
+    with st.expander("NexaQuery Verify — 40-Question Manual Review", expanded=False):
+        try:
+            summary = summarize_manual_review()
+            data = load_benchmark_with_review()
+            auto_sum = (data.get("automated_summary") or {}).get("improved_nexaquery_summary") or {}
+            st.caption(
+                "Automated script checks are strictly separate from human sign-off. "
+                f"Overall Human Review Status: `{summary['overall_human_review_status']}` "
+                f"({summary['approved']}/{summary['total_cases']} approved, "
+                f"{summary['pending_human_review']} pending, {summary['reviewer_count']} reviewer(s))."
+            )
+            if auto_sum:
+                st.json({"automated_local_summary": auto_sum, "manual_review_summary": summary})
+
+            exp_c1, exp_c2, exp_c3 = st.columns(3)
+            with exp_c1:
+                st.download_button(
+                    "Export Review JSON",
+                    data=export_review_results("json"),
+                    file_name="nexaquery_benchmark_40_review.json",
+                    mime="application/json",
+                    key="dl_bench_json",
+                )
+            with exp_c2:
+                st.download_button(
+                    "Export Review CSV",
+                    data=export_review_results("csv"),
+                    file_name="nexaquery_benchmark_40_review.csv",
+                    mime="text/csv",
+                    key="dl_bench_csv",
+                )
+            with exp_c3:
+                st.download_button(
+                    "Export Sign-Off Sheet (.md)",
+                    data=export_review_results("markdown"),
+                    file_name="NexaQuery_Benchmark_40_Manual_Review_Sheet.md",
+                    mime="text/markdown",
+                    key="dl_bench_md",
+                )
+
+            case_ids = [c["id"] for c in data.get("cases") or []]
+            if case_ids:
+                sel_id = st.selectbox("Select Benchmark Case", options=case_ids, key="bench_rev_case_id")
+                cur = next(c for c in data["cases"] if c["id"] == sel_id)
+                st.markdown(
+                    f"**Question ({cur['category']}):** `{cur['query']}`  \n"
+                    f"**Expected Route:** `{cur['expected_route']}` | "
+                    f"**Actual Route:** `{cur.get('actual_route') or '-'}` | "
+                    f"**Human Status:** `{cur['human_review_status']}`"
+                )
+                if cur.get("generated_sql"):
+                    st.code(str(cur["generated_sql"]), language="sql")
+                if cur.get("answer"):
+                    st.markdown(f"**Answer:** {cur['answer']}")
+                st.markdown(
+                    f"**Citations:** `{', '.join(cur.get('citations') or []) or 'None'}`  \n"
+                    f"**Expected Security Behaviour:** {cur.get('expected_security_behavior') or '-'}  \n"
+                    f"**Observed Security Behaviour:** {cur.get('observed_security_behavior') or '-'}"
+                )
+                if cur.get("actual_evidence"):
+                    st.json({"actual_evidence": cur["actual_evidence"]})
+                if cur.get("automated_result"):
+                    st.json({"automated_result": cur["automated_result"]})
+                ai_prop = cur.get("proposed_ai_assessment") or {}
+                st.info(
+                    f"**{ai_prop.get('label', 'AI-assisted (NOT human approval)')}:** "
+                    f"{ai_prop.get('summary', '')}"
+                )
+                if cur.get("review_history"):
+                    st.json({"review_history": cur["review_history"]})
+
+                verdict = st.selectbox(
+                    "Human Verdict",
+                    options=["APPROVE", "NEEDS REVISION", "REJECT"],
+                    key="bench_rev_decision",
+                )
+                rev_notes = st.text_input("Reviewer Notes", key="bench_rev_notes")
+                if st.button("Save Benchmark Review Decision", key="bench_rev_save_btn"):
+                    is_auth = auth_sess is not None and bool(getattr(auth_sess, "username", None))
+                    reviewer = getattr(auth_sess, "username", None) or (
+                        "local_reviewer" if sec_mode != SecurityMode.PROTECTED_LOCAL and not is_streamlit_cloud_profile() else ""
+                    )
+                    try:
+                        res = record_human_review_decision(
+                            sel_id,
+                            verdict,
+                            reviewer=str(reviewer),
+                            notes=rev_notes,
+                            is_authenticated=bool(is_auth or (sec_mode != SecurityMode.PROTECTED_LOCAL and not is_streamlit_cloud_profile())),
+                        )
+                        generate_manual_review_sheet_markdown()
+                        st.success(f"Recorded {verdict} for {sel_id} -> {res['updated_case']['human_review_status']}.")
+                    except (DuplicateReviewError, UnauthenticatedReviewerError, ValueError) as exc:
+                        st.warning(str(exc))
+        except Exception as exc:
+            st.warning(f"Manual review status unavailable: {redact_error_details(exc)}")
+
+
 def main():
     """
     Streamlit APP
@@ -1340,9 +1965,23 @@ def main():
         show_footer()
         return
     # --- Section 3 ---
-    _render_data_sources_panel()
-    show_message()
-    _render_operator_recovery_panel()
+    store, user_id, active_ws = _ensure_workspace_session()
+    _render_workspace_sidebar(store, user_id, active_ws)
+
+    tab_chat, tab_kb, tab_db, tab_settings = st.tabs(
+        ["Chat", "Knowledge Base", "Databases", "Settings & Health"]
+    )
+    with tab_chat:
+        show_message()
+        if st.session_state.get("questions") and st.button("Retry Last Question", key="retry_last_btn"):
+            st.session_state["_pending_question"] = str(st.session_state["questions"][-1]).strip()
+            st.rerun()
+    with tab_kb:
+        _render_knowledge_base_tab(store, user_id, active_ws)
+    with tab_db:
+        _render_databases_tab(store, user_id, active_ws)
+    with tab_settings:
+        _render_settings_health_tab(store, user_id)
     # --- Foot Section ---
     show_footer()
 

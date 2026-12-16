@@ -8,7 +8,10 @@ from code.code_stack import CodeStack
 from cdk_nag import NagSuppressions
 from aws_cdk import Aspects
 
-app = cdk.App()
+if os.getenv("NEXAQUERY_CDK_NO_BUNDLING") == "1":
+    app = cdk.App(context={"aws:cdk:bundling-stacks": []})
+else:
+    app = cdk.App()
 
 with open("cdk.json", encoding="utf-8") as f:
     data = json.load(f)

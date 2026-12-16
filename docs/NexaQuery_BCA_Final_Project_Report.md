@@ -1,4 +1,4 @@
-# NexaQuery: Guarded, Evidence-Grounded Hybrid Cloud Assistant for EC2 Documentation and Pricing
+# NexaQuery: A Reliable AI-Powered Enterprise Chatbot for Hybrid Document Retrieval and Secure Database Querying
 
 **A Major Project Report**  
 *Submitted in partial fulfillment of the requirements for the award of the degree of*  
@@ -17,7 +17,7 @@
 
 ## Certificate (Placeholder)
 
-This is to certify that the project entitled **"NexaQuery: Guarded, Evidence-Grounded Hybrid Cloud Assistant for EC2 Documentation and Pricing"** is a bonafide record of work carried out by **`[STUDENT NAME]`** (`[REGISTER NUMBER]`) under the guidance of **`[GUIDE NAME]`**, in partial fulfillment of the requirements for the award of the degree of **Bachelor of Computer Applications (BCA)** at **`[COLLEGE / UNIVERSITY NAME]`** during **`[ACADEMIC YEAR]`**.
+This is to certify that the project entitled **"NexaQuery: A Reliable AI-Powered Enterprise Chatbot for Hybrid Document Retrieval and Secure Database Querying"** is a bonafide record of work carried out by **`[STUDENT NAME]`** (`[REGISTER NUMBER]`) under the guidance of **`[GUIDE NAME]`**, in partial fulfillment of the requirements for the award of the degree of **Bachelor of Computer Applications (BCA)** at **`[COLLEGE / UNIVERSITY NAME]`** during **`[ACADEMIC YEAR]`**.
 
 | | |
 |---|---|
@@ -33,7 +33,7 @@ This is to certify that the project entitled **"NexaQuery: Guarded, Evidence-Gro
 
 ## Declaration (Placeholder)
 
-I, **`[STUDENT NAME]`** (`[REGISTER NUMBER]`), hereby declare that this project report entitled **"NexaQuery: Guarded, Evidence-Grounded Hybrid Cloud Assistant for EC2 Documentation and Pricing"** is my original work carried out under the supervision of **`[GUIDE NAME]`**, and has not been submitted elsewhere for any degree or diploma.
+I, **`[STUDENT NAME]`** (`[REGISTER NUMBER]`), hereby declare that this project report entitled **"NexaQuery: A Reliable AI-Powered Enterprise Chatbot for Hybrid Document Retrieval and Secure Database Querying"** is my original work carried out under the supervision of **`[GUIDE NAME]`**, and has not been submitted elsewhere for any degree or diploma.
 
 **Signature of Student:** `[SIGNATURE]`  
 **Date:** `[DATE]`
@@ -64,11 +64,11 @@ I express my sincere gratitude to **`[PRINCIPAL / DIRECTOR NAME]`**, **`[HOD NAM
 
 Enterprise cloud assistants that combine unstructured documentation retrieval with structured SQL generation often suffer from unsafe SQL execution, ambiguous query routing, silent partial failures in multi-source answers, and unverified outputs lacking provenance. **NexaQuery** addresses these challenges on top of an AWS-architected EC2 Information and Pricing Chatbot through three cohesive engineering enhancements:
 
-1. **AthenaGuard** — AST-based SQL validation (`sqlglot`), table/column allow-listing, alias-scoping checks, automatic `LIMIT` clamping, per-invocation execution-record reset, and single-attempt controlled repair.
-2. **NexaQuery Flow** — Deterministic 5-way query routing (`DOCUMENT`, `DATABASE`, `HYBRID`, `CLARIFICATION`, `UNSUPPORTED`), stateless client-carried clarification persistence, 6-state hybrid execution-contract tracking, multi-source evidence fusion, freshness classification, and claim-level reference verification.
-3. **NexaQuery Verify** — Static dataset quality and provenance validation, automated evaluation reporting precision/recall/specificity and confusion matrices, and privacy-safe, multi-process-locked JSONL user-feedback and human-review persistence integrated into the Streamlit frontend.
+1. **AthenaGuard** — AST-based SQL validation (`sqlglot`), table/column allow-listing, alias-scoping checks, automatic `LIMIT` clamping (`0 < LIMIT <= 100`), per-invocation execution-record reset, and single-attempt controlled repair.
+2. **NexaQuery Flow** — Deterministic multi-way routing (`GENERAL_CHAT`, `DOCUMENT`, `DATABASE`, `HYBRID`, `CLARIFICATION`, `UNSUPPORTED`), stateless client-carried clarification persistence, 6-state hybrid execution-contract tracking, multi-source evidence fusion, freshness classification, claim-level reference verification, and AWS Direct Bedrock Orchestration (`bedrock-agent-runtime.retrieve` + `/uc2` Action Lambda + `Converse`, avoiding the Bedrock Agents Classic onboarding cutoff).
+3. **NexaQuery Verify** — Static dataset quality and provenance validation, automated evaluation (`102` + `12` cases) + 40-question comparative benchmark (`pending_human_review`), privacy-safe multi-process-locked JSONL/PostgreSQL feedback & approved-example learning, and optional local ONNX NLI (`cross-encoder/nli-deberta-v3-small`).
 
-Local verification achieved **250/250** passing unit, mocked integration, and real Streamlit `AppTest` checks, **102/102** `eval_dataset.json` (`v1.5.0`) cases + **12/12** `answer_verification_suite` cases passing locally, and healthy local Streamlit server startup (`HTTP 200`). Live AWS deployment and runtime execution remain **`BLOCKED – AWS account unavailable`** (and local CDK `PythonLayerVersion` synthesis requires a running Docker daemon), and live LLM semantic answer accuracy is **`NOT VERIFIED`**.
+Local verification achieved **333/333 executed passing** checks (`335` total discovered with `2` opt-in live model tests skipped cleanly via `@unittest.skipUnless`), live `LocalOllamaModelProvider` (`qwen3.5:0.8b`) inference, **102/102** `eval_dataset.json` (`v1.5.0`) + **12/12** `answer_verification_suite` cases passing locally, **40/40** automated benchmark checks with full SQL/evidence/citation/security capture (`overall_human_review_status: pending_human_review` across auditable `review_history` + JSON/CSV/Markdown exports), verified Neon PostgreSQL preview schema migrations (`v1` + `v2`, `13` tables on `nexaquery-preview`), clean no-Docker CDK synthesis (`CDK_SYNTH_EXIT=0`, `120` CloudFormation resources, `cdk_nag` 0 errors), and healthy protected local Streamlit server startup (`HTTP 200 ok` on port `8502`). Live AWS execution and `cdk deploy` remain deferred (`InvalidClientTokenId` in AWS CLI preflight, Docker Engine offline, and estimated ~\$258–\$433+/month AWS baseline idle charges unapproved).
 
 ---
 
@@ -142,97 +142,122 @@ NexaQuery preserves the existing AWS/CDK architecture and adds three integrated 
 | Layer | Technology | Verification Status |
 |---|---|---|
 | Language & Runtime | Python 3.13 | Verified locally |
-| Frontend UI | Streamlit `1.54.0` | Verified locally (`AppTest` + headless server) |
-| SQL Parser / Guard | `sqlglot` `30.35.0` | Verified locally |
-| Infrastructure as Code | AWS CDK (`aws-cdk-lib` `2.277.0`, `cdk-nag`) | Preserved; not deployed |
-| Cloud AI & Data (Target) | Amazon Bedrock, OpenSearch Serverless, Glue, Athena, Lambda, S3, ECS | `BLOCKED – AWS account unavailable` |
-| Local Persistence & Eval | Stdlib `json`, `csv`, `zipfile`, `msvcrt`/`fcntl`, `unittest` | Verified locally |
+| Frontend UI | Streamlit `1.68.0`, Pillow `13.0.0`, Authlib `>=1.3.2` | Verified locally (`AppTest` + protected local server on port `8502`) |
+| SQL Parser / Guard | `sqlglot` AST validation + stdlib fail-closed fallback | Verified locally & in isolated Lambda package |
+| Local AI & Semantic NLI | Ollama `qwen3.5:0.8b` + optional ONNX `nli-deberta-v3-small` | Loopback Ollama & ONNX NLI verified (2 opt-in E2E tests skipped by default) |
+| Workspaces & Cloud Persistence | SQLite + Neon PostgreSQL (`psycopg`), AES-256-GCM encrypted external DB QA | SQLite verified locally; Neon/Auth0 cloud runtime separated |
+| Infrastructure as Code | AWS CDK (`aws-cdk-lib`, `cdk-nag`) + least-privilege IAM | Synthesized locally (`NEXAQUERY_CDK_NO_BUNDLING=1`); not deployed |
+| Cloud AI & Data (Target) | Direct Bedrock KB (`retrieve`) + `Converse` + Action Lambda (`/uc2`), Athena WorkGroup (`100 MB` cutoff), OpenSearch Serverless | Mock-tested (`test_aws_orchestrator.py`); Live AWS `BLOCKED – no AWS account` |
 
 ## 11. Detailed Explanation of AthenaGuard
 
-Implemented in `code/lambdas/action-lambda/athena_guard.py`, `build_query_engine.py`, and `index.py`:
+Implemented in `code/lambdas/action-lambda/athena_guard.py`, `build_query_engine.py`, `code/lambdas/action-lambda/index.py`, and `code/local_runtime/local_db.py`:
 - Parses SQL using `sqlglot` (`dialect="athena"`).
 - Rejects multiple statements, SQL line/block comments, `SELECT *`, `UNION`, DDL (`DROP`, `ALTER`, `CREATE`), DML (`INSERT`, `UPDATE`, `DELETE`), unauthorized tables/schemas, unauthorized columns (including alias-scoping bypasses in nested subqueries and CTEs), and invalid `LIMIT <= 0`.
 - Injects `LIMIT 100` if omitted and clamps `LIMIT > 100` to `100`.
 - Resets `last_record = None` at the start of `get_response()` and `GuardedSQLDatabase.run_sql()` to prevent stale record reuse.
 - Classifies execution errors (`ErrorCategory`) and permits at most `max_repair_attempts=1` for repairable errors (never for permission or timeout errors), re-validating repaired SQL before execution.
+- Infrastructure defense-in-depth in `code/code_stack.py`: enforces `NexaQueryAthenaWorkGroup` with `bytes_scanned_cutoff_per_query = 100 MB` and replaces legacy `AmazonAthenaFullAccess`/`AmazonBedrockFullAccess` managed policies on Action Lambda with least-privilege Glue Catalog, scoped Athena WorkGroup, scoped S3 result prefix, and Bedrock `InvokeModel` permissions.
 
 ## 12. Detailed Explanation of NexaQuery Flow
 
-Implemented in `code/lambdas/invoke-lambda/flow_router.py`, `evidence.py`, `evidence_engine.py`, and `index.py`:
-- **Deterministic Router:** `classify_query()` routes queries into `DOCUMENT`, `DATABASE`, `HYBRID`, `CLARIFICATION`, or `UNSUPPORTED` (rejecting out-of-domain queries and live Spot pricing requests).
+Implemented in `code/lambdas/invoke-lambda/flow_router.py`, `bedrock_orchestrator.py`, `evidence.py`, `evidence_engine.py`, `index.py`, and `code/local_runtime/local_engine.py`:
+- **Deterministic Router:** `classify_query()` routes queries into `GENERAL_CHAT`, `DOCUMENT`, `DATABASE`, `HYBRID`, `CLARIFICATION`, or `UNSUPPORTED` (rejecting destructive SQL/natural-language intent, out-of-domain queries, and live Spot pricing requests).
+- **AWS Direct Bedrock + AgentCore Compatibility:** `bedrock_orchestrator.py` (`ORCHESTRATION_MODE="direct"`) directly calls `bedrock-agent-runtime.retrieve`, invokes the `/uc2` Action Lambda, executes `HYBRID` lookups concurrently via `ThreadPoolExecutor(max_workers=2)`, and synthesizes cited answers via Bedrock `Converse` with deterministic extractive fallback. This avoids reliance on Amazon Bedrock Agents Classic (whose new onboarding cutoff is July 30, 2026) while keeping AWS integration modular for Bedrock AgentCore runtime adoption without introducing paid services.
 - **Stateless Clarification:** `build_clarification_state()` and `validate_clarification_state()` carry context through the client payload, surviving Lambda cold starts and rejecting oversized/malformed state.
 - **6-State Hybrid Execution Contract:** `extract_trace_observations()` and `_build_execution_summary()` track `requested`, `invocation_attempted`, `executed_successfully`, `returned_usable_evidence`, `failed`, and `returned_empty_result` for both `knowledge_base` and `athena_sql`.
 - **Evidence Fusion & Grounding:** `fuse_evidence()` classifies multi-source observations into `CORROBORATED`, `CONFLICTING`, `INCOMPARABLE`, `SINGLE_SOURCE`, or `INSUFFICIENT`. `build_grounded_answer()` and `verify_claim_references()` ensure every claim cites valid observed evidence IDs.
 
 ## 13. Detailed Explanation of NexaQuery Verify
 
-Implemented in `evaluation/dataset_validator.py`, `evaluation/eval_dataset.json`, `evaluation/run_eval.py`, and `code/streamlit-app/feedback.py`:
-- **Dataset Validator:** Validates schema, types, duplicates, and anomalies in `ec2_pricing_762.csv` (`1,056` rows, `UNKNOWN` license/capture date), `ec2_dg.zip` (`761` JSON docs, `651` unique AWS EC2 User Guide URLs, `1` skipped `.ipynb_checkpoints` artifact, `'Concent'` key typo warning, `UNKNOWN` license/capture date), and `eval_dataset.json` (`102` cases across 6 suites, `v1.5.0`).
-- **Evaluation Runner:** Reports per-route precision, recall, specificity, and `5×5` confusion matrix (`30/30`), SQL validation TP/TN/FP/FN (`22/22`), evidence/grounding completeness (`9/9`), local document retrieval (`24/24`), local SQL execution (`15/15`), local hybrid execution (`2/2`), and answer verification (`12/12`), while explicitly setting `live_aws_executed: false` and `semantic_answer_accuracy_verified: false`.
-- **Feedback & Review Persistence:** Stores ratings (`helpful`, `not_helpful`) and human-review statuses (`pending_review`, `reviewed_approved`, `reviewed_flagged`) in JSONL with secret/PII redaction, duplicate suppression, and cross-process `.lock` synchronization.
+Implemented in `evaluation/dataset_validator.py`, `evaluation/eval_dataset.json`, `evaluation/run_eval.py`, `evaluation/benchmark_40.json`, `evaluation/run_benchmark_40.py`, `code/streamlit-app/feedback.py`, `code/lambdas/invoke-lambda/approved_examples.py`, and `code/local_runtime/nli_verifier.py`:
+- **Dataset Validator:** Validates schema, types, duplicates, and anomalies in `ec2_pricing_762.csv` (`1,056` rows, `UNKNOWN` license/capture date), `ec2_pricing_refreshed.csv` (`1,288` `us-east-1` rows via `active_manifest.json`, `544` NULL Reserved rows, Spot excluded), `ec2_dg.zip` (`761` JSON docs, `651` unique AWS EC2 User Guide URLs, `1` skipped `.ipynb_checkpoints` artifact, `'Concent'` key typo warning, `UNKNOWN` license/capture date), and `eval_dataset.json` (`102` cases across 6 suites, `v1.5.0`).
+- **Evaluation Runner (`run_eval.py`):** Reports per-route precision, recall, specificity, and confusion matrices (`30/30`), SQL validation TP/TN/FP/FN (`22/22`), evidence/grounding completeness (`9/9`), local document retrieval (`24/24`), local SQL execution (`15/15`), local hybrid execution (`2/2`), and answer verification (`12/12`), explicitly setting `live_aws_executed: false`.
+- **40-Question Comparative Benchmark (`run_benchmark_40.py`, [NexaQuery_Benchmark_40_Report.md](NexaQuery_Benchmark_40_Report.md)):** Evaluates all 10 synopsis categories across 9 metrics (`routing_correctness`: `0.875 → 1.0`, `sql_validation_accuracy`: `0.7143 → 1.0`, `sql_execution_handling`: `0.775 → 1.0`, `repair_behavior_accuracy`: `0.775 → 1.0`, `structural_answer_correctness`: `0.3 → 1.0`, `citation_completeness`: `0.2 → 1.0`, `source_completeness`: `0.825 → 1.0`, avg local runtime `20.336 ms`, formula AWS cost estimate `$0.071 → $0.061`). All 40 cases currently carry `"human_review_status": "pending_human_review"`.
+- **Feedback, Approved Examples & Optional ONNX NLI:** Stores ratings (`helpful`, `not_helpful`) and human-review statuses (`pending_review`, `reviewed_approved`, `reviewed_flagged`) with secret/PII redaction, RBAC approval, fail-closed approved-example persistence, and optional local ONNX NLI (`cross-encoder/nli-deberta-v3-small`).
 
-## 14. Database and Evidence Handling
+## 14. Database, Workspaces and Evidence Handling
 
-- Structured pricing data (`ec2_pricing_762.csv`) is a static snapshot (`1,056` rows, `9` columns). All `1,056` rows contain `0.0` in `Linux_Spot_Minimum_Cost_Hourly`, which is explicitly flagged as **unpopulated/unverified**—never free.
-- Documentation (`ec2_dg.zip`) contains `761` valid JSON files using key `'Concent'` instead of `'Content'`, with `651` unique AWS documentation URLs.
-- Freshness is classified as `current`, `historical`, `stale`, or `unknown` without inventing missing publication dates.
+- **Structured Pricing:** Both the preserved static bundled CSV (`ec2_pricing_762.csv`, `1,056` rows, `0.0` Spot prices flagged unpopulated/unverified) and the activated `us-east-1` AWS Price List Bulk API snapshot (`ec2_pricing_refreshed.csv`, `1,288` rows, `544` NULL Reserved prices rendered as `"Reserved pricing unavailable in source"`, Spot excluded) are validated cleanly.
+- **Documentation & Multi-User Workspaces:** Static `ec2_dg.zip` (`761` JSON docs using `'Concent'`, `651` unique URLs) plus per-user `owner_user_id`-isolated Workspaces supporting multi-turn conversations, uploaded PDF/DOCX/TXT/MD/CSV documents (BM25 + SHA-256 dedupe), and encrypted read-only external SQLite/PostgreSQL DB QA.
+- **Freshness & Provenance:** Classified as `current`, `historical`, `stale`, or `unknown` without inventing missing publication dates.
 
 ## 15. Security and Privacy Measures
 
-- **SQL Security:** AST allow-list enforcement and `LIMIT` clamping prevent destructive or unbounded queries.
-- **Feedback Privacy:** `redact_sensitive_text()` redacts AWS `AKIA`/`ASIA` access keys, `aws_secret_access_key`, `aws_session_token`, `x-amz-security-token`, `password`/`secret`/`api_key`/`token`, `Bearer` tokens, 12-digit ARN account IDs, SSNs, and email addresses across all persisted fields, while capping lengths (`500`/`1000`/`1000` chars).
-- **Privilege Safety:** `save_feedback()` does not accept `review_status` or `reviewer_notes` parameters, enforcing `review_status="pending_review"`.
-- **Concurrency & Recovery:** `_locked_feedback_file()` uses `threading.Lock` + OS `.lock` (`msvcrt.locking`/`fcntl.flock`), `os.fsync()`, and `_atomic_replace()`, while `load_feedback_with_diagnostics()` skips corrupt/truncated JSONL lines safely.
+- **SQL & DB Security:** `sqlglot` AST allow-listing, single-statement enforcement, alias-scoping checks, `LIMIT` clamping, Athena WorkGroup `100 MB` scan cutoff, and read-only SQLite URI / PostgreSQL session modes (`readonly=True`, `default_transaction_read_only`) with AES-256-GCM credential encryption (`workspace_db.py`).
+- **Authentication & RBAC:** Scrypt password hashing, case-insensitive username canonicalization, hot-reloaded JSON/SQLite user stores, per-user workspace isolation, Auth0 OIDC role claim validation (`admin`, `lecturer`, `student`, fail-closed), and fail-closed cloud JWT gate (`_verify_cloud_request_identity()`).
+- **Feedback Privacy & Concurrency:** `redact_sensitive_text()` redacts AWS keys, session tokens, passwords/tokens, 12-digit ARN account IDs, SSNs, and emails; `save_feedback()` enforces `review_status="pending_review"`; OS file locks + `os.fsync()` + atomic writes protect persistence.
 
 ## 16. Evaluation Methodology
 
-Evaluation is strictly deterministic and local (`evaluation_scope: "structural_and_deterministic_local_only"`). Metrics include per-class precision, recall, specificity, confusion matrices, and zero-support class handling. Structural claim-to-evidence reference checking is explicitly distinguished from live LLM semantic answer accuracy (`NOT VERIFIED`).
+Automated local evaluation combines structural deterministic checks (`run_eval.py`, `114` cases across 7 suites), dataset integrity checks (`dataset_validator.py`), mocked AWS Bedrock/Action Lambda orchestration tests (`tests/test_aws_orchestrator.py`), and a 40-question comparative benchmark (`run_benchmark_40.py`, comparing an unguarded simulated baseline against the implemented NexaQuery pipeline across 9 dimensions). Live AWS deployment cost/latency and manual human review sign-off are separated transparently from automated local metrics.
 
-## 17. Testing Strategy and Actual Test Results
+## 17. Testing Strategy, Results & Acceptance Classification Matrix
 
 | Test Suite / Check | Scope | Result |
 |---|---|---|
-| `unittest discover -s tests -v` | Unit, AthenaGuard adversarial, Flow/clarification, Evidence fusion, Verify dataset/eval/feedback (multi-process `.lock`), Auth/RBAC, Observability/recovery, Approved examples & Lambda isolation, Mocked Lambda integration, Real Streamlit `AppTest` | **250 / 250 passed** in `63.970s` (`OK`, exit code `0`) |
-| `evaluation/run_eval.py` | Dataset validation + `102` `eval_dataset.json` (`v1.5.0`) cases (`30` routing, `22` SQL, `9` evidence, `24` doc retrieval, `15` local SQL, `2` hybrid) + `12` answer verification cases | `1.0` across all 7 suites (`live_aws_executed: false`, `semantic_verification_performed: false`, exit code `0`) |
-| `streamlit run ... --server.headless true --server.port 8632` | Real local Streamlit `1.54.0` server startup (`NEXAQUERY_MODE=LOCAL`) | `HTTP 200 ok` on `/_stcore/health` (exit code `0`) |
-| Python AST & JSON Validation | `53` `.py` files + `cdk.json`, `artifacts_schema.json`, `eval_dataset.json` | `0` syntax errors, all JSON valid (exit code `0`) |
+| `unittest discover -s tests` | AthenaGuard, Flow, Evidence fusion, Verify eval/feedback, Auth/RBAC, Workspaces/Docs/DB QA, Dual Operating Profiles, `LlamaCppLocalProvider` interface, Benchmark audit/export, `botocore.stub.Stubber` AWS checks, Streamlit `AppTest` | **335 tests discovered: 333 executed passing + 2 skipped** (`test_answer_generator.py:523` & `test_nli_verifier.py:408` opt-in live tests) |
+| `LocalOllamaModelProvider.generate` | Real local Qwen (`qwen3.5:0.8b`) via `127.0.0.1:11434` (`is_live_aws=False`) | Executed & verified (`real_model_executed: True`) |
+| `evaluation/run_eval.py` | Dataset validation + `102` `eval_dataset.json` (`v1.5.0`) + `12` answer verification cases | `1.0` across all 7 suites (`114/114`, `overall_passed: true`, exit code `0`) |
+| `evaluation/dataset_validator.py` | Static EC2 CSV, refreshed CSV, `ec2_dg.zip`, `eval_dataset.json` | Passed (`exit code 0`, `ec2_pricing`: `VALID_WITH_WARNINGS`) |
+| `evaluation/run_benchmark_40.py` & `benchmark_review.py` | 40-case comparative benchmark (`10` categories, `9` metrics) + manual review sheet | `40/40` improved checks passed locally (`overall_human_review_status: pending_human_review`, exit code `0`) |
+| `cdk synth` (`NEXAQUERY_CDK_NO_BUNDLING=1`) | Full CloudFormation stack synthesis + `cdk_nag` `AwsSolutionsChecks` | `CDK_SYNTH_EXIT=0` (`0` `cdk_nag` errors) |
+| Protected Local Server (`port 8502`) | `start_protected_local.ps1 -Port 8502` (`127.0.0.1`) | `HTTP 200 ok` on `/_stcore/health` |
+| Static & Package Checks | `pip check`, `compileall -q code evaluation tests`, `git diff --check` | All exit code `0` |
 
-## 18. Screenshots and Demonstration Placeholders
+### AWS Preflight & Target Cost Inventory (Before Any `cdk deploy`)
 
-1. **`[SCREENSHOT 1: Local Streamlit UI Startup & Static Snapshot Disclosure Banner]`**  
-   *Required State:* Browser view of `http://localhost:8501` showing the header `"EC2 Developer Guide & Pricing Chatbot Demo"`, the static-snapshot caption (`dataset license/capture date: UNKNOWN`, `Zero Spot prices (0.0) are unpopulated/unverified, not free`), empty question input box, and `"New Conversation"` button.
-2. **`[SCREENSHOT 2: Clarification Prompt & Follow-Up Resolution]`**  
-   *Required State:* Chat history showing an ambiguous question (`"What is the price of an EC2 instance?"`), the system's clarification prompt, and the follow-up (`"t3.micro"`) resolving to `Route: DATABASE` with SQL citation.
-3. **`[SCREENSHOT 3: Hybrid Response with Verification Metadata]`**  
-   *Required State:* Chat response showing `Verification Metadata` with `Route: HYBRID`, `Sources: ...`, `Failed Sources` (on partial failure), `Fusion: CONFLICTING`, `Conflicts: DETECTED`, and `Freshness: stale`.
-4. **`[SCREENSHOT 4: Feedback Submission & Human Review Summary JSON]`**  
-   *Required State:* `"Helpful"` / `"Not Helpful"` buttons with `"Feedback recorded (pending human review)."` confirmation banner and expanded `"NexaQuery Verify – Human Review Summary"` JSON counts.
-5. **`[SCREENSHOT 5: Terminal Output of evaluation/run_eval.py and 250/250 Test Suite]`**  
-   *Required State:* PowerShell terminal showing `Ran 250 tests` (`OK`) and `evaluation/run_eval.py` JSON output with `live_aws_executed: false`, `semantic_verification_performed: false`, and `1.0` scores across all suites.
+- **AWS CLI & Credentials:** `aws-cli/2.41.0` present; `aws sts get-caller-identity` returned `InvalidClientTokenId` (no active AWS account credentials). Docker Desktop daemon is not running (`dockerDesktopLinuxEngine` pipe unavailable).
+- **Synthesized Infrastructure (`chatbot-stack`, `120` resources):** Includes `AWS::OpenSearchServerless::Collection` (~1–2 baseline OCUs at `$0.24/OCU-hr` ≈ `$175–$350.40/mo` idle classic floor unless scale-to-zero active), `2 × AWS::EC2::NatGateway` (`2 × $0.045/hr` ≈ `$65.70/mo` idle), `1 × AWS::ElasticLoadBalancingV2::LoadBalancer` (`$0.0225/hr` ≈ `$16.43/mo` idle), `AWS::ECS::Service` (Fargate continuous vCPU/RAM), `AWS::KMS::Key`, and usage-billed Bedrock (`Converse`/`Retrieve`) + Athena (`$5.00/TB` scanned, capped at `100 MB`/query ≈ `$0.0005` max per query via `NexaQueryAthenaWorkGroup`). **This target stack is NOT zero-cost in AWS** and requires explicit user budget approval before any `cdk deploy`.
+
+### Cloud Inference Feasibility on Streamlit Community Cloud
+
+- Evaluated `llama-cpp-python` (`0.3.38` on PyPI): ships source distribution only (`.tar.gz`, zero Python 3.13 `manylinux` prebuilt wheels), creating slow/fragile C++ source compilation risk alongside Streamlit Cloud Free Tier's ~1 GB container RAM limit (shared by Streamlit, Authlib, psycopg, SQLGlot, SQLite pricing DB, and GGUF weights).
+- Therefore, `LlamaCppLocalProvider` (`code/local_runtime/answer_generator.py`) is implemented and test-verified as an explicit opt-in CPU provider (with SHA-256 GGUF check, single cached model instance, and `n_ctx<=2048` / `max_tokens<=256`), while `code/streamlit-app/requirements.txt` excludes `llama-cpp-python` so cloud builds stay fast and reliable. Loopback Ollama is unreachable from Streamlit Cloud; unless an HTTPS `cloud_openai_compatible` endpoint is configured, cloud deployments honestly disclose **`Extractive Grounding Only`** instead of impersonating generative AI.
+
+### Project Acceptance Classification Matrix & Dual-Profile Architecture
+
+| Requirement / Capability | Classification | Evidence / Exact Boundary |
+|---|---|---|
+| Dual Profiles (`LOCAL_AWS_COMPATIBLE` vs `AWS`) + 6 Shared Interfaces | **Locally verified** | `code/local_runtime/service_interfaces.py`, `object_storage.py`, `tests/test_profiles_and_aws_stubber.py` |
+| AthenaGuard AST validation, `LIMIT` clamping, 1-shot repair | **Locally verified** | Unit/adversarial tests + `22/22` eval + `benchmark_40` |
+| NexaQuery Flow routing (`DOCUMENT`, `DATABASE`, `HYBRID`, `CLARIFICATION`, `GENERAL_CHAT`, `UNSUPPORTED`) | **Locally verified** | Unit tests + `30/30` eval + `AppTest` + `40/40` benchmark |
+| 6-state source tracking, fusion & claim verification | **Locally verified** | `9/9` evidence + `12/12` answer verification suites |
+| Protected Local Auth & RBAC (`admin`, `lecturer`, `student`) | **Locally verified** | `tests/test_auth_isolation.py` + `port 8502` server |
+| Multi-user Workspaces, Local Object Store, Docs BM25 & Read-Only DB QA | **Locally verified** | `tests/test_master_platform.py`, `tests/test_profiles_and_aws_stubber.py` |
+| Live Local Ollama (`qwen3.5:0.8b`) Inference | **Locally verified** | Direct loopback execution (`real_model_executed: True`, `is_live_aws: False`) |
+| AWS API Serialization & Direct Bedrock Orchestrator | **Stubber / Mock-tested** | `botocore.stub.Stubber` + mocks (`bedrock-agent-runtime`, `bedrock-runtime`, `s3`, `glue`, `athena`, `lambda`) |
+| Least-privilege IAM + Athena WorkGroup (`100 MB` cutoff) CDK | **Locally verified (synth)** | `CDK_SYNTH_EXIT=0` (`NEXAQUERY_CDK_NO_BUNDLING=1`); no `cdk deploy` |
+| Non-AWS Cloud Sharing (Streamlit Cloud + Neon Postgres + Auth0 OIDC) | **Prepared (offline-verified)** | `cloud_profile.py`, `deploy/streamlit_cloud/README.md`; degrades to extractive locally because local Ollama is unreachable in cloud |
+| 40-question comparative benchmark manual sign-off | **Pending human review** | `docs/NexaQuery_Benchmark_40_Manual_Review_Sheet.md` & Settings UI panel (`40/40` pending) |
+| Live AWS Deployment (`cdk deploy`) & Bedrock/Athena runtime | **Deferred / Blocked** | Deferred AWS registration; AWS profile shows `NOT CONFIGURED` fail-closed |
+
+## 18. Screenshots and Demonstration Artifacts
+
+Representative screenshots and local UI verification guides are stored in the project walkthrough artifacts (covering Login & Workspace UI, Database pricing query, Hybrid query & verification panel, Clarification/Honest Rejection, and Feedback/Review diagnostics), matching the protected Streamlit server running on `http://127.0.0.1:8502`.
 
 ## 19. Known Limitations
 
-1. **Live AWS Unavailable:** `BLOCKED – AWS account unavailable` (Bedrock Agent, Knowledge Base, Glue, Athena, and ECS runtime unverified).
-2. **Semantic Accuracy:** `NOT VERIFIED` (`semantic_answer_accuracy_verified: false`).
-3. **Static Snapshot Constraints:** `ec2_pricing_762.csv` and `ec2_dg.zip` have `UNKNOWN` license and capture dates; all `1,056` Spot prices are `0.0` (unpopulated/unverified).
-4. **Browser Testing:** Real Streamlit `AppTest` and headless server health check were executed; interactive browser automation was not performed.
+1. **Live AWS Unavailable:** `Blocked` — no AWS account/credentials configured (`cdk deploy`, live Bedrock `Converse`/KB, live Glue/Athena, and OpenSearch runtime not executed externally).
+2. **Docker Bundling Offline During Synth:** `NEXAQUERY_CDK_NO_BUNDLING=1` synthesizes the full template cleanly, whereas Docker image bundling for `PythonLayerVersion` and container Lambdas requires a running Docker daemon.
+3. **Comparative Benchmark Review:** `benchmark_40.json` automated metrics pass `40/40`, while `"overall_human_review_status"` remains `"pending_human_review"`, and baseline/cost figures are simulated/formula-estimated rather than live AWS telemetry.
+4. **Static Dataset Constraints:** `ec2_pricing_762.csv` and `ec2_dg.zip` have `UNKNOWN` license and capture dates; `0.0` Spot prices are unpopulated/unverified (`ec2_pricing_refreshed.csv` excludes Spot and leaves `544` unpopulated Reserved values as SQL `NULL`).
 
 ## 20. Future Scope
 
-1. Deploy and execute end-to-end integration tests against a live AWS account.
-2. Perform human-annotated semantic answer accuracy evaluation on live Bedrock responses.
-3. Add automated Playwright/Selenium browser UI tests and live AWS Pricing API Spot-price integration.
+1. Deploy `chatbot-stack` via `cdk deploy` with Docker Desktop active in a provisioned AWS account (`us-east-1`) and configure ACM HTTPS + Cognito/OIDC JWT verification on the public ALB.
+2. Complete manual proctor/reviewer sign-off on all 40 cases in `evaluation/benchmark_40.json` and evaluate optional Amazon Bedrock AgentCore Runtime adoption prior to the July 30, 2026 Agents Classic onboarding cutoff.
+3. Add S3/DynamoDB/PostgreSQL shared approved-example persistence for production AWS Lambda containers.
 
 ## 21. Conclusion
 
-NexaQuery demonstrates a rigorous, security-conscious architecture for hybrid RAG + Text-to-SQL assistants. Through **AthenaGuard**, **NexaQuery Flow**, and **NexaQuery Verify**, all local safety, routing, evidence-fusion, evaluation, privacy, and multi-process persistence guarantees are implemented and verified (`250/250` tests passing), with honest documentation of all AWS, Docker-bundling, and semantic-evaluation boundaries.
+NexaQuery achieves its authoritative synopsis goal—*"A Reliable AI-Powered Enterprise Chatbot for Hybrid Document Retrieval and Secure Database Querying"*—with dual operating profiles (`LOCAL_AWS_COMPATIBLE` and `AWS`) built around six clean shared interfaces, full offline execution via local Ollama/SQLite/BM25/ObjectStorage adapters, **333/333 executed passing tests (`335` total)**, **114/114 deterministic evaluation cases**, a **40-question comparative benchmark** (`pending_human_review` with auditable `review_history` and JSON/CSV/Markdown exports), verified Neon preview Postgres migrations (`13` tables), `botocore.stub.Stubber` AWS contract checks, and **clean no-Docker CDK synthesis (`120` resources, least-privilege IAM, explicit AWS preflight & cost inventory)**.
 
 ## 22. References
 
-1. Amazon Web Services, *Amazon Bedrock User Guide & Agents Documentation* (target architecture reference).
-2. Amazon Web Services, *Amazon Athena SQL Reference* (target SQL dialect).
+1. Amazon Web Services, *Amazon Bedrock User Guide, Knowledge Bases & Converse API Documentation*.
+2. Amazon Web Services, *Amazon Athena SQL Reference & WorkGroup Cost Controls*.
 3. `sqlglot` Python SQL Parser and Transpiler Documentation.
-4. Streamlit Documentation, *AppTest (`streamlit.testing.v1.AppTest`)* (`1.54.0`).
-5. Repository source files in `C:\venky\NexaQuery` (`athena_guard.py`, `flow_router.py`, `evidence.py`, `evidence_engine.py`, `feedback.py`, `dataset_validator.py`, `run_eval.py`, `app.py`).
+4. Streamlit Documentation (`1.68.0`), `AppTest` & Native OIDC (`st.login`).
+5. Repository source files in `C:\venky\NexaQuery` (`athena_guard.py`, `flow_router.py`, `bedrock_orchestrator.py`, `evidence.py`, `evidence_engine.py`, `feedback.py`, `dataset_validator.py`, `run_eval.py`, `run_benchmark_40.py`, `code_stack.py`, `app.py`).
 

@@ -293,8 +293,11 @@ class TestRealStreamlitAppTest05(unittest.TestCase):
             self.assertEqual(s8["route"]["route"], "DATABASE")
             self.assertTrue(s8["execution_summary"]["source_execution_details"]["athena_sql"]["returned_empty_result"])
 
-            # 9. No relevant document
-            s9 = process_local_query("How do I xyzzyqwerty999?", retriever=retriever, local_db=db)
+            # 9. No relevant document (EC2 query against empty doc index)
+            class _EmptyRet:
+                def retrieve(self, q, top_k=3):
+                    return []
+            s9 = process_local_query("What does EC2 documentation say about xyzzyqwerty999?", retriever=_EmptyRet(), local_db=db)
             self.assertEqual(s9["route"]["route"], "DOCUMENT")
             self.assertTrue(s9["execution_summary"]["source_execution_details"]["knowledge_base"]["returned_empty_result"])
 

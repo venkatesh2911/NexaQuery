@@ -301,6 +301,7 @@ class LocalDocumentRetriever:
         query: str,
         top_k: int = 3,
         timeout_seconds: float = 5.0,
+        min_score: float = 0.0,
     ) -> List[LocalDocumentHit]:
         """Return top-k URL-deduplicated lexical matches from ec2_dg.zip."""
         if not isinstance(query, str) or not query.strip():
@@ -355,6 +356,8 @@ class LocalDocumentRetriever:
         hits: List[LocalDocumentHit] = []
         seen_urls: set[str] = set()
         for score, doc in scored:
+            if score < min_score:
+                continue
             if doc["url"] in seen_urls:
                 continue
             seen_urls.add(doc["url"])

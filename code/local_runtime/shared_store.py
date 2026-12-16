@@ -132,6 +132,92 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        2,
+        "multi_user_workspaces_and_conversations",
+        """
+        CREATE TABLE IF NOT EXISTS workspaces (
+            workspace_id TEXT PRIMARY KEY,
+            owner_user_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_workspaces_owner ON workspaces (owner_user_id);
+
+        CREATE TABLE IF NOT EXISTS conversations (
+            conversation_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+            owner_user_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_conversations_ws_owner ON conversations (workspace_id, owner_user_id, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS conversation_messages (
+            message_id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+            workspace_id TEXT NOT NULL,
+            owner_user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            route TEXT,
+            citations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            sql_executed TEXT,
+            verification_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_conv ON conversation_messages (conversation_id, created_at ASC);
+
+        CREATE TABLE IF NOT EXISTS user_settings (
+            user_id TEXT PRIMARY KEY,
+            settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_documents (
+            doc_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+            owner_user_id TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            file_type TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            chunk_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'indexed',
+            raw_text TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_docs_ws ON workspace_documents (workspace_id, owner_user_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_ws_docs_dedup ON workspace_documents (workspace_id, sha256);
+
+        CREATE TABLE IF NOT EXISTS workspace_doc_chunks (
+            chunk_id TEXT PRIMARY KEY,
+            doc_id TEXT NOT NULL REFERENCES workspace_documents(doc_id) ON DELETE CASCADE,
+            workspace_id TEXT NOT NULL,
+            owner_user_id TEXT NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_chunks_ws ON workspace_doc_chunks (workspace_id, owner_user_id);
+
+        CREATE TABLE IF NOT EXISTS workspace_db_connections (
+            conn_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+            owner_user_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            db_type TEXT NOT NULL,
+            encrypted_dsn TEXT NOT NULL,
+            allowed_tables_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            allowed_columns_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_ws_db_ws ON workspace_db_connections (workspace_id, owner_user_id);
+        """,
+    ),
 ]
 
 

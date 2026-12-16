@@ -24,6 +24,7 @@ import re
 import shutil
 import socket
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 import urllib.error
@@ -67,7 +68,9 @@ from nli_verifier import (
 DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "qwen3.5:0.8b"
 DEFAULT_LLM_TIMEOUT_SECONDS = 45.0
-SUPPORTED_LOCAL_PROVIDERS: frozenset[str] = frozenset({"extractive", "ollama"})
+SUPPORTED_LOCAL_PROVIDERS: frozenset[str] = frozenset(
+    {"extractive", "ollama", "auto", "cloud_openai_compatible", "llama_cpp"}
+)
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 
 _CITE_TAG_RE = re.compile(r"\[([a-z]+-[a-z0-9-]+)\]", re.IGNORECASE)
@@ -121,6 +124,60 @@ def validate_localhost_endpoint(endpoint: str) -> str:
             f"Local LLM endpoint host '{host}' is rejected; only localhost/127.0.0.1/::1 is permitted."
         )
     return raw
+
+
+def list_installed_ollama_models(
+    endpoint: str = DEFAULT_OLLAMA_ENDPOINT,
+    timeout_seconds: float = 2.0,
+) -> List[str]:
+    """Query localhost Ollama /api/tags and return installed model names (empty list if unreachable)."""
+    try:
+        safe_ep = validate_localhost_endpoint(endpoint)
+        req = urllib.request.Request(f"{safe_ep}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=max(0.5, min(float(timeout_seconds), 5.0))) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return []
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except (
+        LocalProviderConfigError,
+        urllib.error.URLError,
+        TimeoutError,
+        socket.timeout,
+        OSError,
+        json.JSONDecodeError,
+        ValueError,
+    ):
+        return []
+    models = payload.get("models") if isinstance(payload, dict) else []
+    if not isinstance(models, list):
+        return []
+    return [str(m.get("name")) for m in models if isinstance(m, dict) and m.get("name")]
+
+
+def get_cloud_llm_config() -> Dict[str, Any]:
+    """Inspect optional cloud OpenAI-compatible provider config without exposing API keys."""
+    endpoint = os.environ.get("NEXAQUERY_CLOUD_LLM_ENDPOINT", "").strip().rstrip("/")
+    api_key = os.environ.get("NEXAQUERY_CLOUD_LLM_API_KEY", "").strip()
+    model = os.environ.get("NEXAQUERY_CLOUD_LLM_MODEL", "").strip()
+    parsed = urllib.parse.urlparse(endpoint) if endpoint else None
+    valid_url = bool(
+        parsed
+        and (
+            parsed.scheme == "https"
+            or (parsed.scheme == "http" and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS)
+        )
+        and parsed.hostname
+    )
+    return {
+        "configured": bool(valid_url and api_key and model),
+        "endpoint_host": parsed.hostname if parsed and parsed.hostname else "",
+        "model": model or "",
+        "note": (
+            "Configured for HTTPS OpenAI-compatible inference."
+            if (valid_url and api_key and model)
+            else "No remote cloud LLM configured (localhost Ollama is unreachable from Streamlit Community Cloud)."
+        ),
+    }
 
 
 def _get_configured_timeout_seconds() -> float:
@@ -191,11 +248,12 @@ def inspect_local_llm_runtime(probe_localhost: bool = False) -> Dict[str, Any]:
         ) as exc:
             probe_note = f"Localhost Ollama unreachable ({type(exc).__name__})."
 
+    cloud_cfg = get_cloud_llm_config()
     return {
         "configured_provider": configured_provider,
         "requested_provider_raw": raw_provider,
         "provider_config_valid": provider_valid,
-        "model": model_name if configured_provider == "ollama" else None,
+        "model": model_name if configured_provider in {"ollama", "auto"} else (cloud_cfg["model"] or None),
         "endpoint": endpoint,
         "endpoint_valid": endpoint_valid,
         "endpoint_error": endpoint_error,
@@ -205,10 +263,11 @@ def inspect_local_llm_runtime(probe_localhost: bool = False) -> Dict[str, Any]:
         "installed_models": installed_models,
         "probe_note": probe_note,
         "cloud_provider": "aws_bedrock_agent (disabled in LOCAL mode)",
+        "cloud_llm_configured": cloud_cfg["configured"],
+        "cloud_llm_status": cloud_cfg["note"],
         "install_instructions": (
-            "Optional free local model setup: install Ollama locally and run "
-            f"`ollama pull {DEFAULT_OLLAMA_MODEL}`, then set "
-            "NEXAQUERY_LOCAL_LLM_PROVIDER=ollama."
+            "Local AI setup: ensure Ollama is running locally with "
+            f"`ollama pull {DEFAULT_OLLAMA_MODEL}` (active default for general chat and LOCAL Ollama mode)."
         ),
     }
 
@@ -232,6 +291,20 @@ class LocalLLMProvider(ABC):
         response_format: Optional[Dict[str, Any]] = None,
     ) -> GenerationResult:
         """Generate grounded text synchronously within bounded timeout."""
+
+    def generate_chat(
+        self,
+        messages: List[Dict[str, str]],
+        timeout_seconds: Optional[float] = None,
+        temperature: float = 0.3,
+    ) -> GenerationResult:
+        """Generate conversational chat response from role-based messages."""
+        joined = "\n\n".join(
+            f"{str(m.get('role', 'user')).upper()}: {str(m.get('content', '')).strip()}"
+            for m in messages
+            if m.get("content")
+        )
+        return self.generate(joined, timeout_seconds=timeout_seconds)
 
 
 class ExtractiveFallbackProvider(LocalLLMProvider):
@@ -310,17 +383,15 @@ class OllamaLocalProvider(LocalLLMProvider):
             )
         return True, f"Ollama localhost ready with model '{self.model_name}'."
 
-    def generate(
+    def _post_chat_payload(
         self,
-        prompt: str,
-        timeout_seconds: Optional[float] = None,
+        messages: List[Dict[str, str]],
+        *,
+        effective_timeout: float,
+        temperature: float,
+        num_predict: int,
         response_format: Optional[Dict[str, Any]] = None,
     ) -> GenerationResult:
-        effective_timeout = (
-            max(1.0, min(float(timeout_seconds), 120.0))
-            if timeout_seconds is not None
-            else self.timeout_seconds
-        )
         ok_avail, avail_reason = self.is_available()
         if not ok_avail:
             return GenerationResult(
@@ -333,24 +404,10 @@ class OllamaLocalProvider(LocalLLMProvider):
 
         payload_obj: Dict[str, Any] = {
             "model": self.model_name,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are NexaQuery, an evidence-grounded AWS EC2 assistant. "
-                        "Return ONLY valid JSON matching the requested schema. "
-                        "Use exact terms, numbers, prices, and region labels from the provided evidence blocks, "
-                        "and attach only valid evidence IDs from ALLOWED_EVIDENCE_IDS."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
-            ],
+            "messages": messages,
             "stream": False,
             "think": False,
-            "options": {"temperature": 0.0, "num_predict": 220},
+            "options": {"temperature": float(temperature), "num_predict": int(num_predict)},
         }
         if response_format is not None:
             payload_obj["format"] = response_format
@@ -446,31 +503,391 @@ class OllamaLocalProvider(LocalLLMProvider):
             latency_ms=latency_ms,
         )
 
+    def generate(
+        self,
+        prompt: str,
+        timeout_seconds: Optional[float] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+    ) -> GenerationResult:
+        effective_timeout = (
+            max(1.0, min(float(timeout_seconds), 120.0))
+            if timeout_seconds is not None
+            else self.timeout_seconds
+        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are NexaQuery, an evidence-grounded AWS EC2 assistant. "
+                    "Return ONLY valid JSON matching the requested schema. "
+                    "Use exact terms, numbers, prices, and region labels from the provided evidence blocks, "
+                    "and attach only valid evidence IDs from ALLOWED_EVIDENCE_IDS."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        return self._post_chat_payload(
+            messages,
+            effective_timeout=effective_timeout,
+            temperature=0.0,
+            num_predict=220,
+            response_format=response_format,
+        )
 
-def resolve_local_llm_provider() -> Tuple[LocalLLMProvider, Optional[str]]:
+    def generate_chat(
+        self,
+        messages: List[Dict[str, str]],
+        timeout_seconds: Optional[float] = None,
+        temperature: float = 0.3,
+    ) -> GenerationResult:
+        effective_timeout = (
+            max(1.0, min(float(timeout_seconds), 120.0))
+            if timeout_seconds is not None
+            else self.timeout_seconds
+        )
+        return self._post_chat_payload(
+            messages,
+            effective_timeout=effective_timeout,
+            temperature=max(0.0, min(float(temperature), 1.0)),
+            num_predict=450,
+            response_format=None,
+        )
+
+
+class CloudOpenAICompatibleProvider(LocalLLMProvider):
+    """
+    Cloud-compatible OpenAI-style /chat/completions provider for non-local deployments
+    (e.g., Streamlit Community Cloud via Secrets `[llm]`). Requires explicit HTTPS config.
+    """
+
+    def __init__(
+        self,
+        endpoint: Optional[str] = None,
+        api_key: Optional[str] = None,
+        model_name: Optional[str] = None,
+        timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS,
+    ) -> None:
+        self.provider_name = "cloud_openai_compatible"
+        self.endpoint = (
+            (endpoint if endpoint is not None else os.environ.get("NEXAQUERY_CLOUD_LLM_ENDPOINT", ""))
+            .strip()
+            .rstrip("/")
+        )
+        self.api_key = (
+            (api_key if api_key is not None else os.environ.get("NEXAQUERY_CLOUD_LLM_API_KEY", ""))
+            .strip()
+        )
+        self.model_name = (
+            (model_name if model_name is not None else os.environ.get("NEXAQUERY_CLOUD_LLM_MODEL", ""))
+            .strip()
+        ) or None
+        self.timeout_seconds = max(1.0, min(float(timeout_seconds), 120.0))
+
+    def is_available(self) -> Tuple[bool, str]:
+        if not self.endpoint or not self.api_key or not self.model_name:
+            return (
+                False,
+                "Cloud LLM endpoint/API key/model is not configured (set NEXAQUERY_CLOUD_LLM_ENDPOINT, "
+                "NEXAQUERY_CLOUD_LLM_API_KEY, and NEXAQUERY_CLOUD_LLM_MODEL).",
+            )
+        parsed = urllib.parse.urlparse(self.endpoint)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" and host not in _LOOPBACK_HOSTS:
+            return False, "Cloud LLM endpoint must use HTTPS for non-loopback hosts."
+        return True, f"Cloud LLM configured ({host})."
+
+    def generate(
+        self,
+        prompt: str,
+        timeout_seconds: Optional[float] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+    ) -> GenerationResult:
+        return self.generate_chat([{"role": "user", "content": prompt}], timeout_seconds=timeout_seconds)
+
+    def generate_chat(
+        self,
+        messages: List[Dict[str, str]],
+        timeout_seconds: Optional[float] = None,
+        temperature: float = 0.3,
+    ) -> GenerationResult:
+        ok, reason = self.is_available()
+        if not ok:
+            return GenerationResult(
+                success=False,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                error_code="CLOUD_MODEL_UNAVAILABLE",
+                error_message=reason,
+            )
+        effective_timeout = (
+            max(1.0, min(float(timeout_seconds), 120.0))
+            if timeout_seconds is not None
+            else self.timeout_seconds
+        )
+        url = self.endpoint if self.endpoint.endswith("/chat/completions") else f"{self.endpoint}/chat/completions"
+        body = json.dumps(
+            {
+                "model": self.model_name,
+                "messages": messages,
+                "temperature": float(temperature),
+                "max_tokens": 512,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+        except Exception as exc:  # noqa: BLE001
+            return GenerationResult(
+                success=False,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                error_code="CLOUD_MODEL_ERROR",
+                error_message=f"Cloud LLM request failed ({type(exc).__name__}).",
+                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
+            )
+        latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
+        choices = data.get("choices") if isinstance(data, dict) else None
+        content = ""
+        if isinstance(choices, list) and choices:
+            msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+            if isinstance(msg, dict) and isinstance(msg.get("content"), str):
+                content = msg["content"].strip()
+        if not content:
+            return GenerationResult(
+                success=False,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                error_code="CLOUD_MODEL_EMPTY_RESPONSE",
+                error_message="Cloud LLM returned an empty response.",
+                latency_ms=latency_ms,
+            )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        return GenerationResult(
+            success=True,
+            text=content,
+            provider_name=self.provider_name,
+            model_name=str(data.get("model") or self.model_name),
+            eval_count=usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None,
+            prompt_eval_count=usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None,
+            done=True,
+            latency_ms=latency_ms,
+        )
+
+
+_LLAMA_CPP_LOCK = threading.Lock()
+_LLAMA_CPP_INSTANCE_CACHE: Dict[Tuple[str, int], Any] = {}
+
+
+class LlamaCppLocalProvider(LocalLLMProvider):
+    """
+    Optional CPU GGUF inference provider via llama-cpp-python (e.g., Qwen2.5-0.5B-Instruct Q4_K_M).
+    Requires an explicit verified local GGUF file path and caches a single model instance
+    across requests with strict context/output bounds (n_ctx <= 2048, max_tokens <= 256).
+    Not enabled by default in Streamlit Community Cloud because llama-cpp-python 0.3.38
+    ships source-only (.tar.gz) without cp313 Linux prebuilt wheels and exceeds free-tier RAM limits.
+    """
+
+    def __init__(
+        self,
+        model_path: Optional[str] = None,
+        *,
+        expected_sha256: Optional[str] = None,
+        n_ctx: int = 2048,
+        max_tokens: int = 256,
+        n_threads: int = 2,
+        timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS,
+    ) -> None:
+        import hashlib
+
+        self._hashlib = hashlib
+        self.provider_name = "llama_cpp"
+        raw_path = (
+            model_path
+            if model_path is not None
+            else os.environ.get("NEXAQUERY_GGUF_MODEL_PATH", "")
+        ).strip()
+        self.model_path = raw_path
+        self.expected_sha256 = (
+            (
+                expected_sha256
+                if expected_sha256 is not None
+                else os.environ.get("NEXAQUERY_GGUF_SHA256", "")
+            )
+            .strip()
+            .lower()
+        )
+        self.n_ctx = max(512, min(int(n_ctx), 2048))
+        self.max_tokens = max(32, min(int(max_tokens), 256))
+        self.n_threads = max(1, min(int(n_threads), 4))
+        self.timeout_seconds = max(1.0, min(float(timeout_seconds), 120.0))
+        self.model_name = Path(raw_path).name if raw_path else "unconfigured.gguf"
+
+    def _verify_model_file(self) -> Path:
+        if not self.model_path:
+            raise FileNotFoundError("NEXAQUERY_GGUF_MODEL_PATH is not configured.")
+        if ".." in Path(self.model_path).parts:
+            raise LocalProviderConfigError("Model path must not contain traversal segments.")
+        p = Path(self.model_path).expanduser().resolve()
+        if not p.exists() or not p.is_file() or p.suffix.lower() != ".gguf":
+            raise FileNotFoundError("Configured GGUF model file does not exist or is not a .gguf file.")
+        if self.expected_sha256:
+            h = self._hashlib.sha256()
+            with p.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            if h.hexdigest().lower() != self.expected_sha256:
+                raise LocalProviderConfigError("GGUF model SHA-256 verification failed.")
+        return p
+
+    def _get_or_load_model(self):
+        path = self._verify_model_file()
+        cache_key = (str(path), self.n_ctx)
+        with _LLAMA_CPP_LOCK:
+            cached = _LLAMA_CPP_INSTANCE_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+            import llama_cpp  # type: ignore
+
+            inst = llama_cpp.Llama(
+                model_path=str(path),
+                n_ctx=self.n_ctx,
+                n_threads=self.n_threads,
+                verbose=False,
+            )
+            _LLAMA_CPP_INSTANCE_CACHE[cache_key] = inst
+            return inst
+
+    def is_available(self) -> Tuple[bool, str]:
+        try:
+            self._verify_model_file()
+        except Exception as exc:
+            return False, str(exc)
+        try:
+            import importlib.util
+
+            if (
+                sys.modules.get("llama_cpp") is None
+                and importlib.util.find_spec("llama_cpp") is None
+            ):
+                return (
+                    False,
+                    "llama-cpp-python package is not installed in this runtime (requires C++ build on Python 3.13).",
+                )
+        except Exception:
+            return False, "llama-cpp-python runtime check failed."
+        return True, f"Verified GGUF model ready ({self.model_name})."
+
+    def generate(
+        self,
+        prompt: str,
+        timeout_seconds: Optional[float] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+    ) -> GenerationResult:
+        return self.generate_chat([{"role": "user", "content": prompt}], timeout_seconds=timeout_seconds)
+
+    def generate_chat(
+        self,
+        messages: List[Dict[str, str]],
+        timeout_seconds: Optional[float] = None,
+        temperature: float = 0.2,
+    ) -> GenerationResult:
+        ok, reason = self.is_available()
+        if not ok:
+            return GenerationResult(
+                success=False,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                error_code="LLAMA_CPP_UNAVAILABLE",
+                error_message=reason,
+            )
+        t0 = time.monotonic()
+        try:
+            llm = self._get_or_load_model()
+            with _LLAMA_CPP_LOCK:
+                out = llm.create_chat_completion(
+                    messages=messages,
+                    max_tokens=self.max_tokens,
+                    temperature=float(temperature),
+                )
+            choice = ((out.get("choices") or [{}])[0]).get("message") or {}
+            content = str(choice.get("content") or "").strip()
+            usage = out.get("usage") or {}
+            return GenerationResult(
+                success=bool(content),
+                text=content,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                eval_count=usage.get("completion_tokens"),
+                prompt_eval_count=usage.get("prompt_tokens"),
+                done=True,
+                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
+                error_code=None if content else "LLAMA_CPP_EMPTY_RESPONSE",
+                error_message=None if content else "Model returned empty text.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return GenerationResult(
+                success=False,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
+                error_code="LLAMA_CPP_ERROR",
+                error_message=f"CPU GGUF inference failed ({type(exc).__name__}).",
+            )
+
+
+def resolve_local_llm_provider(
+    provider_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+) -> Tuple[LocalLLMProvider, Optional[str]]:
     """
     Resolve configured local LLM provider. Defaults cleanly to ExtractiveFallbackProvider
-    with zero network calls unless NEXAQUERY_LOCAL_LLM_PROVIDER=ollama is explicitly set.
+    with zero network calls unless ollama (or auto with available ollama) is requested.
     """
     requested = (
-        os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "extractive").strip().lower()
+        (provider_override or os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "extractive"))
+        .strip()
+        .lower()
         or "extractive"
     )
     if requested == "extractive":
         return ExtractiveFallbackProvider(), None
-    if requested == "ollama":
-        model_name = os.environ.get("NEXAQUERY_LOCAL_LLM_MODEL", DEFAULT_OLLAMA_MODEL).strip() or DEFAULT_OLLAMA_MODEL
+    if requested == "llama_cpp":
+        timeout_sec = _get_configured_timeout_seconds()
+        try:
+            l_prov = LlamaCppLocalProvider(timeout_seconds=timeout_sec)
+            return l_prov, None
+        except LocalProviderConfigError as exc:
+            return ExtractiveFallbackProvider(), str(exc)
+    if requested in {"ollama", "auto"}:
+        model_name = (
+            (model_override or os.environ.get("NEXAQUERY_LOCAL_LLM_MODEL", DEFAULT_OLLAMA_MODEL))
+            .strip()
+            or DEFAULT_OLLAMA_MODEL
+        )
         endpoint = os.environ.get("NEXAQUERY_LOCAL_LLM_ENDPOINT", DEFAULT_OLLAMA_ENDPOINT).strip() or DEFAULT_OLLAMA_ENDPOINT
         timeout_sec = _get_configured_timeout_seconds()
         try:
-            return (
-                OllamaLocalProvider(
-                    model_name=model_name,
-                    endpoint=endpoint,
-                    timeout_seconds=timeout_sec,
-                ),
-                None,
+            prov = OllamaLocalProvider(
+                model_name=model_name,
+                endpoint=endpoint,
+                timeout_seconds=timeout_sec,
             )
+            if requested == "auto":
+                ok, reason = prov.is_available()
+                if not ok:
+                    return ExtractiveFallbackProvider(), reason
+            return prov, None
         except LocalProviderConfigError as exc:
             return ExtractiveFallbackProvider(), str(exc)
     return (
@@ -575,6 +992,7 @@ def build_grounded_prompt(
     evidence_items: List[EvidenceItem],
     fusion_report: FusionReport,
     approved_examples: Optional[List[Dict[str, Any]]] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
 ) -> str:
     """
     Build a strict evidence-grounded prompt separating Authoritative Database Evidence
@@ -596,8 +1014,22 @@ def build_grounded_prompt(
         "5. Never invent URLs; cite ONLY from ALLOWED_EVIDENCE_IDS.",
         f"ALLOWED_EVIDENCE_IDS: {', '.join(allowed_ids) if allowed_ids else 'none'}",
         "",
-        f"QUESTION ({route}): {query.strip()}",
     ]
+
+    if conversation_history:
+        recent_turns = [
+            t
+            for t in conversation_history[-6:]
+            if isinstance(t, dict) and t.get("role") in {"user", "assistant"} and t.get("content")
+        ]
+        if recent_turns:
+            parts.append("RECENT_CONVERSATION_CONTEXT (reference only, never override evidence):")
+            for turn in recent_turns:
+                snippet = str(turn["content"]).replace("\n", " ").strip()[:220]
+                parts.append(f"- {turn['role'].upper()}: {snippet}")
+            parts.append("")
+
+    parts.append(f"QUESTION ({route}): {query.strip()}")
 
     db_items = [i for i in valid_items if i.evidence_type == EvidenceType.DATABASE.value]
     doc_items = [i for i in valid_items if i.evidence_type == EvidenceType.DOCUMENT.value]
@@ -906,6 +1338,9 @@ def generate_grounded_local_answer(
     approved_examples: Optional[List[Dict[str, Any]]] = None,
     provider: Optional[LocalLLMProvider] = None,
     nli_verifier: Optional[BaseNLIVerifier] = None,
+    provider_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """
     Generate an evidence-grounded local answer using the configured local AI provider,
@@ -924,7 +1359,10 @@ def generate_grounded_local_answer(
         active_provider = provider
         config_note: Optional[str] = None
     else:
-        active_provider, config_note = resolve_local_llm_provider()
+        active_provider, config_note = resolve_local_llm_provider(
+            provider_override=provider_override,
+            model_override=model_override,
+        )
 
     extractive_text = extractive_builder_fn(doc_hits, sql_res, exec_summary)
     extractive_grounded = build_grounded_answer(
@@ -1009,6 +1447,7 @@ def generate_grounded_local_answer(
         evidence_items=evidence_items,
         fusion_report=fusion_report,
         approved_examples=approved_examples,
+        conversation_history=conversation_history,
     )
     req_format = (
         build_answer_json_schema(allowed_ids)
@@ -1092,5 +1531,183 @@ def generate_grounded_local_answer(
             "done": gen_res.done,
             "latency_ms": gen_res.latency_ms,
             "cloud_provider": "aws_bedrock_agent (disabled in LOCAL mode)",
+        },
+    }
+
+
+def resolve_chat_llm_provider(
+    provider_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+) -> Tuple[Optional[LocalLLMProvider], Optional[str]]:
+    """
+    Resolve an interactive conversational LLM provider for GENERAL_CHAT.
+    Never returns ExtractiveFallbackProvider as a substitute for a conversational model.
+    """
+    requested = (
+        (provider_override or os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "") or "auto")
+        .strip()
+        .lower()
+    )
+    if requested == "extractive":
+        return (
+            None,
+            "Extractive-only mode is selected in settings. Switch Answer Generation Mode to "
+            "`auto` or `ollama` (with a running local model) to enable general AI chat.",
+        )
+
+    model_name = (
+        (model_override or os.environ.get("NEXAQUERY_LOCAL_LLM_MODEL", DEFAULT_OLLAMA_MODEL))
+        .strip()
+        or DEFAULT_OLLAMA_MODEL
+    )
+    endpoint = os.environ.get("NEXAQUERY_LOCAL_LLM_ENDPOINT", DEFAULT_OLLAMA_ENDPOINT).strip() or DEFAULT_OLLAMA_ENDPOINT
+    timeout_sec = _get_configured_timeout_seconds()
+
+    if requested == "cloud_openai_compatible":
+        c_prov = CloudOpenAICompatibleProvider(model_name=model_override, timeout_seconds=timeout_sec)
+        ok, reason = c_prov.is_available()
+        return (c_prov, None) if ok else (None, reason)
+
+    if requested == "llama_cpp":
+        try:
+            l_prov = LlamaCppLocalProvider(timeout_seconds=timeout_sec)
+            ok, reason = l_prov.is_available()
+            return (l_prov, None) if ok else (None, reason)
+        except LocalProviderConfigError as exc:
+            return None, str(exc)
+
+    if requested == "llama_cpp":
+        timeout_sec = _get_configured_timeout_seconds()
+        try:
+            l_prov = LlamaCppLocalProvider(timeout_seconds=timeout_sec)
+            return l_prov, None
+        except LocalProviderConfigError as exc:
+            return ExtractiveFallbackProvider(), str(exc)
+    if requested in {"ollama", "auto"}:
+        try:
+            o_prov = OllamaLocalProvider(
+                model_name=model_name,
+                endpoint=endpoint,
+                timeout_seconds=timeout_sec,
+            )
+            ok, reason = o_prov.is_available()
+            if ok:
+                return o_prov, None
+            if requested == "auto":
+                c_prov = CloudOpenAICompatibleProvider(timeout_seconds=timeout_sec)
+                c_ok, _c_reason = c_prov.is_available()
+                if c_ok:
+                    return c_prov, None
+            return None, reason
+        except LocalProviderConfigError as exc:
+            return None, str(exc)
+
+    return None, f"Unsupported conversational LLM provider '{requested}'."
+
+
+def generate_general_chat_answer(
+    *,
+    query: str,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    provider: Optional[LocalLLMProvider] = None,
+    provider_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+    temperature: float = 0.3,
+) -> Dict[str, Any]:
+    """
+    Generate a genuine AI conversational response for GENERAL_CHAT using the configured LLM.
+    If no inference provider is available or inference fails, returns an honest actionable
+    unavailable message without fabricating inference metadata or substituting AWS documents.
+    """
+    if provider is not None:
+        active_provider: Optional[LocalLLMProvider] = provider
+        resolve_err: Optional[str] = None
+    else:
+        active_provider, resolve_err = resolve_chat_llm_provider(
+            provider_override=provider_override,
+            model_override=model_override,
+        )
+
+    def _unavailable(reason: str, *, gen_res: Optional[GenerationResult] = None, prov_name: Optional[str] = None) -> Dict[str, Any]:
+        return {
+            "answer": (
+                f"AI conversational model unavailable: {reason}\n\n"
+                "To enable live conversational chat locally, run Ollama on `127.0.0.1:11434` "
+                f"(for example `ollama pull {DEFAULT_OLLAMA_MODEL}`) or configure a remote HTTPS provider in Settings."
+            ),
+            "answer_mode": "model_unavailable",
+            "ai_provider": {
+                "active_provider": "unavailable",
+                "configured_provider": prov_name or (provider_override or os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER") or "auto"),
+                "provider_invoked": prov_name,
+                "model": (gen_res.model_name if gen_res else (model_override or os.environ.get("NEXAQUERY_LOCAL_LLM_MODEL"))),
+                "inference_executed": False,
+                "llm_answer_accepted": False,
+                "final_answer_source": "model_unavailable",
+                "real_model_executed": False,
+                "verification_passed": False,
+                "fallback_used": False,
+                "fallback_reason": reason,
+                "verification_rejected": False,
+                "rejection_reasons": [],
+                "eval_count": gen_res.eval_count if gen_res else None,
+                "prompt_eval_count": gen_res.prompt_eval_count if gen_res else None,
+                "done": gen_res.done if gen_res else None,
+                "latency_ms": gen_res.latency_ms if gen_res else None,
+                "cloud_provider": get_cloud_llm_config().get("note"),
+            },
+        }
+
+    if active_provider is None:
+        return _unavailable(resolve_err or "No compatible AI model provider is available.")
+
+    messages: List[Dict[str, str]] = [
+        {
+            "role": "system",
+            "content": (
+                "You are NexaQuery, a helpful, accurate AI assistant. "
+                "Answer questions directly with clear structure and accurate examples when helpful. "
+                "Do not invent external citations, URLs, or database facts."
+            ),
+        }
+    ]
+    if conversation_history:
+        for turn in conversation_history[-6:]:
+            role = str(turn.get("role") or "").strip().lower()
+            content = str(turn.get("content") or "").strip()
+            if role in {"user", "assistant"} and content:
+                messages.append({"role": role, "content": content[:800]})
+    messages.append({"role": "user", "content": query.strip()})
+
+    gen_res = active_provider.generate_chat(messages, temperature=temperature)
+    if not gen_res.success or not gen_res.text.strip():
+        return _unavailable(
+            gen_res.error_message or f"Provider '{active_provider.provider_name}' failed to generate a response.",
+            gen_res=gen_res,
+            prov_name=active_provider.provider_name,
+        )
+
+    return {
+        "answer": gen_res.text.strip(),
+        "answer_mode": f"local_llm_general_chat_{gen_res.provider_name}",
+        "ai_provider": {
+            "active_provider": gen_res.provider_name,
+            "configured_provider": active_provider.provider_name,
+            "provider_invoked": active_provider.provider_name,
+            "model": gen_res.model_name,
+            "inference_executed": True,
+            "llm_answer_accepted": True,
+            "final_answer_source": "llm_general_chat",
+            "real_model_executed": True,
+            "verification_passed": True,
+            "fallback_used": False,
+            "fallback_reason": None,
+            "verification_rejected": False,
+            "rejection_reasons": [],
+            "eval_count": gen_res.eval_count,
+            "prompt_eval_count": gen_res.prompt_eval_count,
+            "done": gen_res.done,
+            "latency_ms": gen_res.latency_ms,
+            "cloud_provider": get_cloud_llm_config().get("note"),
         },
     }

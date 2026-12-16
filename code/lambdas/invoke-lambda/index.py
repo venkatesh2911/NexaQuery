@@ -579,6 +579,25 @@ def lambda_handler(event, context):
             "clarification_state": None,
         }
 
+    if decision.route == RouteOutcome.GENERAL_CHAT.value:
+        return {
+            "answer": (
+                "General conversational chat requires LOCAL AI mode (Ollama) or an interactive "
+                "conversational model endpoint. This AWS Lambda endpoint is scoped to grounded "
+                "Amazon EC2 documentation and database queries."
+            ),
+            "source": "",
+            "evidence": [],
+            "evidence_summary": {
+                "sql_observations": 0,
+                "kb_observations": 0,
+                "invalid_observations": 0,
+            },
+            "route": decision.to_dict(),
+            "execution_summary": _build_execution_summary(decision, []),
+            "clarification_state": None,
+        }
+
     effective_query = decision.routing_metadata.get("merged_query") or query
     approved_provenance: List[Dict[str, Any]] = []
     approved_context = ""
@@ -639,31 +658,67 @@ def lambda_handler(event, context):
     bedrock_session_id = session_id or "ephemeral-session"
 
     try:
-        streaming_response = invoke_agent(agent_input, bedrock_session_id)
-        if isinstance(streaming_response, str):
-            exec_summary = _build_execution_summary(decision, [])
-            ans = (
-                _append_hybrid_partial_warning(streaming_response, exec_summary)
-                if decision.route == RouteOutcome.HYBRID.value
-                else streaming_response
-            )
-            return {
-                "answer": ans,
-                "source": "",
-                "evidence": [],
-                "evidence_summary": {
-                    "sql_observations": 0,
-                    "kb_observations": 0,
-                    "invalid_observations": 0,
-                },
-                "route": decision.to_dict(),
-                "execution_summary": exec_summary,
-                "clarification_state": None,
-            }
+        orch_mode = (os.environ.get("ORCHESTRATION_MODE") or "").strip().lower()
+        if orch_mode in ("direct", "agentcore", "agentcore_compatible"):
+            from bedrock_orchestrator import orchestrate_direct_aws
 
-        answer_text, legacy_source, evidence_items, summary = (
-            get_agent_response_with_evidence(streaming_response)
-        )
+            kb_id = (os.environ.get("KNOWLEDGEBASE_ID") or "").strip()
+            act_name = (os.environ.get("ACTION_LAMBDA_NAME") or "").strip()
+            model_id = (
+                os.environ.get("BEDROCK_MODEL_ID") or "us.anthropic.claude-opus-4-8"
+            ).strip()
+            direct_res = orchestrate_direct_aws(
+                query=effective_query,
+                route=decision.route,
+                knowledge_base_id=kb_id,
+                action_lambda_name=act_name,
+                model_id=model_id,
+                approved_context=approved_context,
+                resolve_kb_metadata_fn=_fetch_s3_kb_metadata,
+            )
+            answer_text = direct_res["answer_text"]
+            evidence_items = direct_res["evidence_items"]
+            legacy_source = format_legacy_source_string(evidence_items)
+            summary = {
+                "sql_observations": sum(
+                    1 for e in evidence_items if e.evidence_type == EvidenceType.DATABASE.value
+                ),
+                "kb_observations": sum(
+                    1 for e in evidence_items if e.evidence_type == EvidenceType.DOCUMENT.value
+                ),
+                "invalid_observations": sum(
+                    1 for e in evidence_items if e.validation_status == ValidationStatus.INVALID.value
+                ),
+                "synthesis_mode": direct_res["synthesis_mode"],
+                "athena_query_id": direct_res["sql_meta"].get("athena_query_id"),
+                "sql_row_count": direct_res["sql_meta"].get("row_count", 0),
+            }
+        else:
+            streaming_response = invoke_agent(agent_input, bedrock_session_id)
+            if isinstance(streaming_response, str):
+                exec_summary = _build_execution_summary(decision, [])
+                ans = (
+                    _append_hybrid_partial_warning(streaming_response, exec_summary)
+                    if decision.route == RouteOutcome.HYBRID.value
+                    else streaming_response
+                )
+                return {
+                    "answer": ans,
+                    "source": "",
+                    "evidence": [],
+                    "evidence_summary": {
+                        "sql_observations": 0,
+                        "kb_observations": 0,
+                        "invalid_observations": 0,
+                    },
+                    "route": decision.to_dict(),
+                    "execution_summary": exec_summary,
+                    "clarification_state": None,
+                }
+
+            answer_text, legacy_source, evidence_items, summary = (
+                get_agent_response_with_evidence(streaming_response)
+            )
     except Exception as e:
         log(f"Error invoking agent: {e}")
         return {

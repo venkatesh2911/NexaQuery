@@ -34,7 +34,7 @@ $env:NEXAQUERY_APPROVED_EXAMPLES_PATH = $ApprovedExamplesFile
 $env:NEXAQUERY_SESSION_SECRET = (Get-Content -Raw -Encoding UTF8 $SecretFile).Trim()
 
 if ($LlmProvider) { $env:NEXAQUERY_LOCAL_LLM_PROVIDER = $LlmProvider }
-elseif (-not $env:NEXAQUERY_LOCAL_LLM_PROVIDER) { $env:NEXAQUERY_LOCAL_LLM_PROVIDER = "extractive" }
+elseif (-not $env:NEXAQUERY_LOCAL_LLM_PROVIDER) { $env:NEXAQUERY_LOCAL_LLM_PROVIDER = "ollama" }
 
 if ($LlmModel) { $env:NEXAQUERY_LOCAL_LLM_MODEL = $LlmModel }
 elseif (-not $env:NEXAQUERY_LOCAL_LLM_MODEL) { $env:NEXAQUERY_LOCAL_LLM_MODEL = "qwen3.5:0.8b" }
@@ -43,7 +43,7 @@ if ($LlmEndpoint) { $env:NEXAQUERY_LOCAL_LLM_ENDPOINT = $LlmEndpoint }
 elseif (-not $env:NEXAQUERY_LOCAL_LLM_ENDPOINT) { $env:NEXAQUERY_LOCAL_LLM_ENDPOINT = "http://127.0.0.1:11434" }
 
 if ($LlmTimeoutSeconds) { $env:NEXAQUERY_LOCAL_LLM_TIMEOUT_SECONDS = $LlmTimeoutSeconds }
-elseif (-not $env:NEXAQUERY_LOCAL_LLM_TIMEOUT_SECONDS) { $env:NEXAQUERY_LOCAL_LLM_TIMEOUT_SECONDS = "45" }
+elseif (-not $env:NEXAQUERY_LOCAL_LLM_TIMEOUT_SECONDS) { $env:NEXAQUERY_LOCAL_LLM_TIMEOUT_SECONDS = "60" }
 
 if (-not $env:NEXAQUERY_SESSION_SECRET -or $env:NEXAQUERY_SESSION_SECRET.Length -lt 32) {
     Write-Error "Invalid session secret file. Re-run provision_local_auth.py."

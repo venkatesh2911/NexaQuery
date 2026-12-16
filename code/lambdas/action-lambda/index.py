@@ -22,8 +22,10 @@ def _build_structured_body(
     returned_information: str,
     error_code: str | None = None,
     error_message: str | None = None,
+    athena_query_id: str | None = None,
+    row_count: int | None = None,
 ) -> str:
-    """Serialize the structured Action Group execution payload for Bedrock Agent."""
+    """Serialize the structured Action Group execution payload."""
     payload = {
         "execution_status": execution_status,
         "sql_query": sql_query,
@@ -31,6 +33,10 @@ def _build_structured_body(
         "error_code": error_code,
         "error_message": error_message,
     }
+    if athena_query_id is not None:
+        payload["athena_query_id"] = athena_query_id
+    if row_count is not None:
+        payload["row_count"] = row_count
     return json.dumps(payload)
 
 
@@ -102,6 +108,8 @@ def get_response(event, context):
                         execution_status="success",
                         sql_query=executed_sql,
                         returned_information=str(answer_text),
+                        athena_query_id=getattr(record, "athena_query_id", None),
+                        row_count=getattr(record, "row_count", None),
                     )
 
             except AthenaGuardError as guard_err:

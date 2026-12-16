@@ -827,6 +827,66 @@ class TestTask1521CloudClosureAndUserAdminRBAC(unittest.TestCase):
             finally:
                 reset_auth_service_for_tests()
 
+    def test_login_normalization_hot_reload_unknown_user_and_blank_ui(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            uf = tmp / "users.json"
+            pw_admin = "DiagAdm!9988"
+            pw_new = "DiagNew!7766"
+            provision_user_to_file(uf, "diag_admin", pw_admin, Role.ADMIN)
+
+            svc = AuthService(session_secret=TEST_SECRET, users_file=uf)
+
+            # 1. Successful login with exact case, whitespace, and unique case-insensitive match
+            tok_exact = svc.authenticate("diag_admin", pw_admin)
+            self.assertEqual(svc.validate_session(tok_exact).username, "diag_admin")
+
+            tok_ci = svc.authenticate("  Diag_Admin  ", pw_admin)
+            sess_ci = svc.validate_session(tok_ci)
+            self.assertEqual(sess_ci.username, "diag_admin")
+            self.assertEqual(sess_ci.role, Role.ADMIN)
+
+            # 2. Incorrect password rejected cleanly without exposing credentials
+            with self.assertRaises(AuthenticationError) as ctx_bad_pw:
+                svc.authenticate("diag_admin", "WrongPass!000")
+            self.assertIn("Invalid username or password", str(ctx_bad_pw.exception))
+            self.assertNotIn(pw_admin, str(ctx_bad_pw.exception))
+
+            # 3. Unknown user rejected cleanly and never authenticates
+            with self.assertRaises(AuthenticationError):
+                svc.authenticate("unknown_ghost_user", pw_admin)
+
+            # 4. Hot reload detects newly provisioned user without restarting AuthService
+            provision_user_to_file(uf, "diag_new_stu", pw_new, Role.STUDENT)
+            tok_new = svc.authenticate("diag_new_stu", pw_new)
+            self.assertEqual(svc.validate_session(tok_new).role, Role.STUDENT)
+
+            # 5. Streamlit UI warns cleanly on blank credentials without triggering lockout
+            env = {
+                "NEXAQUERY_EXECUTION_MODE": "LOCAL",
+                "NEXAQUERY_AUTH_REQUIRED": "true",
+                "NEXAQUERY_SESSION_SECRET": TEST_SECRET.decode("utf-8"),
+                "NEXAQUERY_AUTH_USERS_FILE": str(uf),
+                "NEXAQUERY_WORKSPACE_DB_PATH": str(tmp / "ws.db"),
+            }
+            reset_auth_service_for_tests()
+            try:
+                with patch.dict(os.environ, env):
+                    at = AppTest.from_file(str(STREAMLIT_DIR / "app.py"), default_timeout=20)
+                    at.run()
+                    at.text_input("login_username").set_value("   ").run()
+                    [b for b in at.button if b.key == "btn_signin"][0].click().run()
+                    self.assertTrue(any("enter both" in w.value.lower() for w in at.warning))
+                    self.assertNotIn("auth_token", at.session_state)
+
+                    # Valid login still succeeds afterward
+                    at.text_input("login_username").set_value("Diag_Admin").run()
+                    at.text_input("login_password").set_value(pw_admin).run()
+                    [b for b in at.button if b.key == "btn_signin"][0].click().run()
+                    self.assertIn("auth_token", at.session_state)
+            finally:
+                reset_auth_service_for_tests()
+
 
 if __name__ == "__main__":
     unittest.main()
