@@ -2,23 +2,35 @@
 
 ## 1. Architecture Summary
 - **Runtime**: Streamlit Community Cloud (`Python 3.13`), entrypoint `code/streamlit-app/app.py`, single dependency manifest `code/streamlit-app/requirements.txt` (includes `Authlib==1.9.11` for native Streamlit OIDC; root `requirements.txt` is reserved for AWS CDK).
-- **Identity (Native Streamlit OIDC + Auth0)**: Uses `st.login()`, `st.user.is_logged_in`, `st.user`, and `st.logout()` configured via `[auth]` in Streamlit Secrets, with explicit RBAC on `https://nexaquery.app/roles` and default-deny authorization.
+- **Identity (Auth0 Free Plan + Native Streamlit OIDC)**: Uses `st.login()`, `st.user.is_logged_in`, `st.user`, and `st.logout()` configured via `[auth]` in Streamlit Secrets. Authorization uses protected `app_metadata.nexaquery_role` (no Auth0 Role Management required) mapped to `https://nexaquery.app/roles` with default-deny authorization.
 - **Persistence (Neon PostgreSQL Free Tier)**: `PostgresSharedStore` (`sslmode=require`) persists shared sessions, feedback, approved examples, and hash-chained audit events across container sleeps/restarts.
 - **Query & Verification Engine**: Grounded EC2 documentation (`assets/knowledgebase_data_source/ec2_dg.zip`) + in-memory SQLite over the static `us-east-1` snapshot (`ec2_pricing_refreshed.csv`, `1,288` rows) + `AthenaGuard` + deterministic `NexaQuery Verify` + safe `extractive` answers (zero Ollama/Bedrock/paid APIs; NLI degrades cleanly when disabled).
 
-## 2. Deployment Steps (Manual)
-1. Create a free **Neon** PostgreSQL database and copy its connection string (`?sslmode=require`).
-2. Create a free **Auth0** Regular Web Application:
-   - Set **Allowed Callback URLs** to `https://<your-app>.streamlit.app/oauth2callback`
-   - Set **Allowed Logout URLs** to `https://<your-app>.streamlit.app`
-   - Add an Auth0 Post-Login Action attaching the `https://nexaquery.app/roles` claim (`admin`, `lecturer`, `student`).
-3. In **Streamlit Community Cloud**:
+## 2. Auth0 Free-Plan RBAC Setup (No Role Management Required)
+1. Create a free **Auth0** Regular Web Application:
+   - **Allowed Callback URLs**: `https://<your-app>.streamlit.app/oauth2callback`
+   - **Allowed Logout URLs**: `https://<your-app>.streamlit.app`
+2. In **Auth0 Dashboard → Actions → Library → Create Action** (Trigger: **Login / Post Login**), paste [auth0_post_login_action.js](auth0_post_login_action.js):
+   - Reads `event.user.app_metadata.nexaquery_role` (never `user_metadata`, `email`, `name`, or `event.authorization.roles`).
+   - Emits `https://nexaquery.app/roles` as `[role]` only for `"admin"`, `"lecturer"`, or `"student"`.
+   - Deploy the Action and attach it to the **Login** flow (**Actions → Flows → Login**).
+3. **Assigning Roles Safely (Manual)**:
+   - Go to **User Management → Users → Select User → Metadata → `app_metadata`** (never `user_metadata`).
+   - Set one of:
+     - `{"nexaquery_role": "admin"}`
+     - `{"nexaquery_role": "lecturer"}`
+     - `{"nexaquery_role": "student"}`
+   - Save. When a user's role is changed or removed, the user must re-authenticate; any active server-side session with a mismatched or revoked role is immediately invalidated by the app.
+
+## 3. Neon & Streamlit Cloud Deployment Steps (Manual)
+1. Create a free **Neon** PostgreSQL database and copy its pooled connection string (`?sslmode=require`).
+2. In **Streamlit Community Cloud**:
    - **Repository**: `venkatesh2911/NexaQuery`
    - **Branch**: `team/core-integration` (or merged `main`)
    - **Main file path**: `code/streamlit-app/app.py`
    - **Python version**: `3.13`
    - **Secrets**: Paste `.streamlit/secrets.toml.example` with your real `NEXAQUERY_SESSION_SECRET`, `NEXAQUERY_DATABASE_URL`, and `[auth]` values (`redirect_uri`, `cookie_secret`, `client_id`, `client_secret`, `server_metadata_url`).
 
-## 3. Known Free-Tier Resource Limitations
-- Streamlit Community Cloud free tier provides ~1 GB RAM and sleeps after inactivity; therefore heavy local models (`Ollama`, `onnxruntime` + `nli-deberta-v3-small`) are intentionally excluded and degrade safely to deterministic grounded extractive mode.
+## 4. Known Free-Tier Resource Limitations
+- Streamlit Community Cloud free tier provides ~1 GB RAM and sleeps after inactivity; heavy local models (`Ollama`, `onnxruntime` + `nli-deberta-v3-small`) are excluded and degrade safely to deterministic grounded extractive mode.
 - EC2 pricing remains a static `us-east-1` snapshot (`544` missing Reserved prices shown as unavailable; Spot pricing excluded).

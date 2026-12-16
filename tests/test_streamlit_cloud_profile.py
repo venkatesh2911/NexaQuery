@@ -269,6 +269,87 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIsNone(win_re.search(txt), f"Hardcoded Windows path found in {rel}")
 
+    def test_07_auth0_free_plan_app_metadata_rbac_tampering_and_downgrade(self) -> None:
+        # 1. Exact allowed roles
+        for expected_str, expected_role in (
+            ("admin", Role.ADMIN),
+            ("lecturer", Role.LECTURER),
+            ("student", Role.STUDENT),
+        ):
+            sub, role = resolve_native_streamlit_user_role(
+                {"sub": f"auth0|{expected_str}", "https://nexaquery.app/roles": [expected_str]}
+            )
+            self.assertEqual(sub, f"auth0|{expected_str}")
+            self.assertEqual(role, expected_role)
+
+        # 2. Missing, malformed, invalid, and tampered profile/user_metadata claims must fail closed
+        tamper_payloads = [
+            {"sub": "auth0|u1"},
+            {"sub": "auth0|u2", "https://nexaquery.app/roles": []},
+            {"sub": "auth0|u3", "https://nexaquery.app/roles": ["superuser"]},
+            {"sub": "auth0|u4", "https://nexaquery.app/roles": {"role": "admin"}},
+            {
+                "sub": "auth0|u5",
+                "email": "admin@example.com",
+                "name": "admin",
+                "user_metadata": {"nexaquery_role": "admin"},
+                "roles": ["admin"],
+            },
+        ]
+        for claims in tamper_payloads:
+            with self.assertRaises(OIDCAuthorizationError):
+                resolve_native_streamlit_user_role(claims)
+
+        # 3. Role downgrade/removal immediately invalidates stale admin server-side session
+        class FakeSharedStore:
+            def __init__(self) -> None:
+                self.sessions = {}
+
+            def save_session(self, **kw) -> None:
+                self.sessions[kw["session_id"]] = {**kw, "revoked": False}
+
+            def get_session(self, sid: str):
+                return self.sessions.get(sid)
+
+            def revoke_session(self, sid: str) -> bool:
+                if sid in self.sessions and not self.sessions[sid]["revoked"]:
+                    self.sessions[sid]["revoked"] = True
+                    return True
+                return False
+
+        fake_store = FakeSharedStore()
+        svc = AuthService(session_secret=secrets.token_urlsafe(48).encode("utf-8"), shared_store=fake_store)
+        sec = self._valid_secrets()
+        apply_streamlit_secrets_to_env(sec)
+
+        admin_user = _FakeStUser(True, {"sub": "auth0|user1", "https://nexaquery.app/roles": ["admin"]})
+        with (
+            patch("streamlit.secrets", sec),
+            patch("auth.get_auth_service", return_value=svc),
+            patch("streamlit.user", admin_user),
+        ):
+            at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+            at.run(timeout=20)
+            old_admin_tok = at.session_state["auth_token"]
+            self.assertEqual(svc.validate_session(old_admin_tok).role, Role.ADMIN)
+
+            # Downgrade user to student in new claims -> stale admin token must be revoked & blocked
+            student_user = _FakeStUser(True, {"sub": "auth0|user1", "https://nexaquery.app/roles": ["student"]})
+            with patch("streamlit.user", student_user):
+                at.run(timeout=20)
+                with self.assertRaises(AuthError):
+                    svc.validate_session(old_admin_tok)
+                self.assertTrue(at.session_state["_oidc_session_terminated"])
+                self.assertEqual(len(at.text_input), 0)
+
+        # 4. Verify Auth0 Post-Login Action JS file uses app_metadata.nexaquery_role only
+        js_text = (ROOT / "deploy" / "streamlit_cloud" / "auth0_post_login_action.js").read_text(encoding="utf-8")
+        self.assertIn("app_metadata", js_text)
+        self.assertIn("nexaquery_role", js_text)
+        self.assertIn("https://nexaquery.app/roles", js_text)
+        self.assertNotIn("event.authorization", js_text)
+        self.assertNotIn("event.user.user_metadata", js_text)
+
 
 if __name__ == "__main__":
     unittest.main()

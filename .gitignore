@@ -157,3 +157,4 @@ backups/
 deploy/staging/secrets/
 *.secret
 .streamlit/secrets.toml
+.neon

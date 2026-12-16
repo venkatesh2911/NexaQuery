@@ -948,12 +948,15 @@ def _enforce_streamlit_cloud_oidc() -> bool:
     try:
         subject, role = resolve_native_streamlit_user_role(user_claims)
     except OIDCAuthorizationError as exc:
+        stale_tok = st.session_state.pop("auth_token", None)
+        if stale_tok:
+            try:
+                svc.logout(stale_tok)
+            except Exception:
+                pass
+        st.session_state.pop("_auth_session", None)
         st.error(str(exc))
         if st.button("Logout", key="btn_oidc_denied_logout"):
-            token = st.session_state.pop("auth_token", None)
-            if token:
-                svc.logout(token)
-            st.session_state.pop("_auth_session", None)
             st.logout()
         return False
 

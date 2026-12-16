@@ -188,11 +188,8 @@ def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[
 
     role_map: Dict[str, Role] = {
         "admin": Role.ADMIN,
-        "nexaquery_admin": Role.ADMIN,
         "lecturer": Role.LECTURER,
-        "nexaquery_lecturer": Role.LECTURER,
         "student": Role.STUDENT,
-        "nexaquery_student": Role.STUDENT,
     }
     custom_raw = (os.environ.get("NEXAQUERY_OIDC_GROUP_MAP") or "").strip()
     if custom_raw:
