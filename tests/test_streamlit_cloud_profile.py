@@ -142,10 +142,11 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         )
         self.assertEqual((sub2, role2), ("auth0|stu1", Role.STUDENT))
 
-        with self.assertRaises(OIDCAuthorizationError):
-            resolve_native_streamlit_user_role(
-                {"sub": "auth0|bad", "email": "admin@example.com", "profile": "admin"}
-            )
+        # Missing namespaced claim receives least-privileged STUDENT (email/profile cannot elevate)
+        bad_sub, bad_role = resolve_native_streamlit_user_role(
+            {"sub": "auth0|bad", "email": "admin@example.com", "profile": "admin"}
+        )
+        self.assertEqual((bad_sub, bad_role), ("auth0|bad", Role.STUDENT))
         with self.assertRaises(OIDCAuthorizationError):
             resolve_native_streamlit_user_role(
                 {"sub": "auth0|bad2", "https://nexaquery.app/roles": ["unknown_role"]}
@@ -284,12 +285,11 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             self.assertEqual(sub, f"auth0|{expected_str}")
             self.assertEqual(role, expected_role)
 
-        # 2. Missing, malformed, invalid, and tampered profile/user_metadata claims must fail closed
-        tamper_payloads = [
+        # 2. Missing/empty/spoofed-metadata claims default safely to STUDENT (never elevate);
+        # unrecognized or malformed role payloads fail closed.
+        default_student_payloads = [
             {"sub": "auth0|u1"},
             {"sub": "auth0|u2", "https://nexaquery.app/roles": []},
-            {"sub": "auth0|u3", "https://nexaquery.app/roles": ["superuser"]},
-            {"sub": "auth0|u4", "https://nexaquery.app/roles": {"role": "admin"}},
             {
                 "sub": "auth0|u5",
                 "email": "admin@example.com",
@@ -298,9 +298,16 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
                 "roles": ["admin"],
             },
         ]
-        for claims in tamper_payloads:
+        for claims in default_student_payloads:
+            _sub, _role = resolve_native_streamlit_user_role(claims)
+            self.assertEqual(_role, Role.STUDENT)
+
+        for bad_claims in (
+            {"sub": "auth0|u3", "https://nexaquery.app/roles": ["superuser"]},
+            {"sub": "auth0|u4", "https://nexaquery.app/roles": {"role": "admin"}},
+        ):
             with self.assertRaises(OIDCAuthorizationError):
-                resolve_native_streamlit_user_role(claims)
+                resolve_native_streamlit_user_role(bad_claims)
 
         # 3. Role downgrade/removal immediately invalidates stale admin server-side session
         class FakeSharedStore:
@@ -758,32 +765,28 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
 
     def test_13_auth0_rbac_claim_cases_action_and_permission_enforcement(self) -> None:
         from auth import AuthError, AuthService, Permission
+        from cloud_profile import resolve_native_streamlit_user_role_with_status
         from oidc_auth import OIDCAuthorizationError
 
         # 1. Valid canonical arrays, single-string claims, and mixed-case normalization
         valid_cases = [
-            ({"sub": "auth0|a1", "https://nexaquery.app/roles": ["admin"]}, Role.ADMIN),
-            ({"sub": "auth0|l1", "https://nexaquery.app/roles": ["lecturer"]}, Role.LECTURER),
-            ({"sub": "auth0|s1", "https://nexaquery.app/roles": ["student"]}, Role.STUDENT),
-            ({"sub": "auth0|str1", "https://nexaquery.app/roles": "lecturer"}, Role.LECTURER),
-            ({"sub": "auth0|mix1", "https://nexaquery.app/roles": ["  AdMiN  "]}, Role.ADMIN),
-            ({"sub": "auth0|mix2", "https://nexaquery.app/roles": "  Student , LECTURER "}, Role.LECTURER),
+            ({"sub": "auth0|a1", "https://nexaquery.app/roles": ["admin"]}, Role.ADMIN, "assigned"),
+            ({"sub": "auth0|l1", "https://nexaquery.app/roles": ["lecturer"]}, Role.LECTURER, "assigned"),
+            ({"sub": "auth0|s1", "https://nexaquery.app/roles": ["student"]}, Role.STUDENT, "assigned"),
+            ({"sub": "auth0|str1", "https://nexaquery.app/roles": "lecturer"}, Role.LECTURER, "assigned"),
+            ({"sub": "auth0|mix1", "https://nexaquery.app/roles": ["  AdMiN  "]}, Role.ADMIN, "assigned"),
+            ({"sub": "auth0|mix2", "https://nexaquery.app/roles": "  Student , LECTURER "}, Role.LECTURER, "assigned"),
+            ({"sub": "auth0|miss", "email": "admin@example.com"}, Role.STUDENT, "default_missing_claim"),
+            ({"sub": "auth0|empty", "https://nexaquery.app/roles": []}, Role.STUDENT, "default_empty_claim"),
+            ({"sub": "auth0|emptystr", "https://nexaquery.app/roles": "   "}, Role.STUDENT, "default_empty_claim"),
         ]
-        for claims, expected in valid_cases:
-            sub, resolved = resolve_native_streamlit_user_role(claims)
+        for claims, expected, expected_status in valid_cases:
+            sub, resolved, r_status = resolve_native_streamlit_user_role_with_status(claims)
             self.assertEqual(sub, claims["sub"])
             self.assertEqual(resolved, expected)
+            self.assertEqual(r_status, expected_status)
 
-        # 2. Missing claim, empty array, unknown role, and malformed types fail closed with distinct safe messages
-        with self.assertRaises(OIDCAuthorizationError) as c_missing:
-            resolve_native_streamlit_user_role({"sub": "auth0|miss", "email": "admin@example.com"})
-        self.assertIn("missing", str(c_missing.exception).lower())
-        self.assertNotIn("admin@example.com", str(c_missing.exception))
-
-        with self.assertRaises(OIDCAuthorizationError) as c_empty:
-            resolve_native_streamlit_user_role({"sub": "auth0|empty", "https://nexaquery.app/roles": []})
-        self.assertIn("empty", str(c_empty.exception).lower())
-
+        # 2. Unknown role and malformed types still fail closed with safe messages (never grant elevated access)
         with self.assertRaises(OIDCAuthorizationError) as c_unknown:
             resolve_native_streamlit_user_role(
                 {"sub": "auth0|unk", "https://nexaquery.app/roles": ["super_owner"]}
@@ -855,13 +858,15 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         with self.assertRaises(AuthError):
             svc.authorize(stu_tok, Permission.USER_ADMIN)
 
-        # Verify UI enforces admin vs student/lecturer controls end-to-end
+        # Verify UI enforces admin vs lecturer vs student vs default-restricted-student controls end-to-end
         sec = self._valid_secrets()
         from streamlit.testing.v1 import AppTest
-        for claims, expect_user_admin, expect_feedback_review in (
-            ({"sub": "auth0|adm", "https://nexaquery.app/roles": ["Admin"]}, True, True),
-            ({"sub": "auth0|lec", "https://nexaquery.app/roles": ["Lecturer"]}, False, True),
-            ({"sub": "auth0|stu", "https://nexaquery.app/roles": ["Student"]}, False, False),
+        for claims, expect_user_admin, expect_feedback_review, expect_restricted_badge in (
+            ({"sub": "auth0|adm", "https://nexaquery.app/roles": ["Admin"]}, True, True, False),
+            ({"sub": "auth0|lec", "https://nexaquery.app/roles": ["Lecturer"]}, False, True, False),
+            ({"sub": "auth0|stu", "https://nexaquery.app/roles": ["Student"]}, False, False, False),
+            ({"sub": "auth0|defmiss", "email": "admin@example.com"}, False, False, True),
+            ({"sub": "auth0|defemp", "https://nexaquery.app/roles": []}, False, False, True),
         ):
             with (
                 patch("streamlit.secrets", sec),
@@ -871,16 +876,19 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
                 at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
                 at.run(timeout=20)
                 self.assertEqual(len(at.error), 0)
+                self.assertGreaterEqual(len(at.text_input), 1)
                 admin_btns = [b for b in at.button if getattr(b, "key", "") == "btn_run_recovery"]
                 review_exps = [e for e in at.expander if "Human Review Summary" in getattr(e, "label", "")]
-                if expect_user_admin:
-                    self.assertEqual(len(admin_btns), 1)
-                else:
-                    self.assertEqual(len(admin_btns), 0)
+                captions_txt = " ".join(c.value for c in at.caption)
+                self.assertEqual(len(admin_btns), 1 if expect_user_admin else 0)
                 if expect_feedback_review:
                     self.assertGreaterEqual(len(review_exps), 1)
                 else:
                     self.assertEqual(len(review_exps), 0)
+                if expect_restricted_badge:
+                    self.assertIn("restricted default access", captions_txt)
+                    self.assertIn("student", captions_txt)
+                self.assertNotIn("admin@example.com", captions_txt)
 
         # 5. Auth0 Action JS file enforces event.authorization.roles -> both ID and Access token arrays
         js_text = (ROOT / "deploy" / "streamlit_cloud" / "auth0_post_login_action.js").read_text(encoding="utf-8")

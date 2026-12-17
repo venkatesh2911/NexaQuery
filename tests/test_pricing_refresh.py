@@ -318,24 +318,27 @@ class TestMission13PricingRefreshPipeline(unittest.TestCase):
             rp.parse_aws_ec2_offer_json({"unexpected": 123})
 
     def test_04_api_timeout_and_unavailable_do_not_corrupt_staging_or_active_data(self) -> None:
+        from collections import namedtuple
         bundled_sha_before = _file_sha(rp.BUNDLED_CSV_PATH)
+        fake_usage = namedtuple("usage", "total used free")(100_000_000_000, 90_000_000_000, 10_000_000_000)
         with tempfile.TemporaryDirectory() as tmpdir:
             staging_dir = Path(tmpdir) / "staging"
-            with patch(
-                "urllib.request.urlopen",
-                side_effect=socket.timeout("AWS Bulk API timed out"),
-            ):
-                with self.assertRaises(TimeoutError):
-                    rp.stage_refreshed_pricing(staging_dir=staging_dir, timeout_seconds=1.0)
-                self.assertFalse((staging_dir / "ec2_pricing_staged.csv").exists())
+            with patch("shutil.disk_usage", return_value=fake_usage):
+                with patch(
+                    "urllib.request.urlopen",
+                    side_effect=socket.timeout("AWS Bulk API timed out"),
+                ):
+                    with self.assertRaises(TimeoutError):
+                        rp.stage_refreshed_pricing(staging_dir=staging_dir, timeout_seconds=1.0)
+                    self.assertFalse((staging_dir / "ec2_pricing_staged.csv").exists())
 
-            with patch(
-                "urllib.request.urlopen",
-                side_effect=urllib.error.URLError("DNS/network unavailable"),
-            ):
-                with self.assertRaises(RuntimeError):
-                    rp.stage_refreshed_pricing(staging_dir=staging_dir, timeout_seconds=1.0)
-                self.assertFalse((staging_dir / "refresh_manifest.json").exists())
+                with patch(
+                    "urllib.request.urlopen",
+                    side_effect=urllib.error.URLError("DNS/network unavailable"),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        rp.stage_refreshed_pricing(staging_dir=staging_dir, timeout_seconds=1.0)
+                    self.assertFalse((staging_dir / "refresh_manifest.json").exists())
 
         self.assertEqual(_file_sha(rp.BUNDLED_CSV_PATH), bundled_sha_before)
 

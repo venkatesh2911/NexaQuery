@@ -222,13 +222,17 @@ def validate_streamlit_cloud_config(secrets_mapping: Optional[Mapping[str, Any]]
     return True, "Streamlit Community Cloud configuration valid."
 
 
-def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[str, Role]:
+def resolve_native_streamlit_user_role_with_status(
+    user_claims: Mapping[str, Any],
+) -> Tuple[str, Role, str]:
     """
-    Resolve subject and RBAC Role from native Streamlit `st.user` claims.
-    Enforces explicit namespaced role claim (`https://nexaquery.app/roles` by default)
-    with default-deny; NEVER elevates privileges from email or ordinary profile fields.
-    Distinguishes missing claim, empty role list, malformed claim type, and unknown roles
-    without logging or exposing tokens, emails, secrets, or raw claim payloads.
+    Resolve subject, RBAC Role, and role provenance status from native Streamlit `st.user` claims.
+    Policy:
+    - Valid `admin`, `lecturer`, or `student` claim -> assigned Role (`"assigned"`).
+    - Missing or empty role claim on an authenticated OIDC identity -> least-privileged `Role.STUDENT`
+      (`"default_missing_claim"` / `"default_empty_claim"`).
+    - Unknown role values or malformed claim types -> fail closed (`OIDCAuthorizationError`); NEVER
+      grant elevated privileges from email, username, profile, user_metadata, or malformed data.
     """
     from oidc_auth import OIDCAuthorizationError
 
@@ -265,10 +269,7 @@ def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[
             raise OIDCAuthorizationError("Invalid NEXAQUERY_OIDC_GROUP_MAP configuration.") from exc
 
     if role_claim not in user_claims or user_claims.get(role_claim) is None:
-        raise OIDCAuthorizationError(
-            f"Access denied: required RBAC role claim '{role_claim}' is missing from the ID token. "
-            "Verify the Auth0 Post-Login Action is deployed, attached to the Login flow, and NEXAQUERY_OIDC_ROLE_CLAIM matches."
-        )
+        return subject, Role.STUDENT, "default_missing_claim"
 
     raw_val = user_claims.get(role_claim)
     if isinstance(raw_val, str):
@@ -285,9 +286,7 @@ def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[
         )
 
     if not roles_raw:
-        raise OIDCAuthorizationError(
-            f"Access denied: RBAC claim '{role_claim}' is present but empty; this Auth0 user has no assigned role."
-        )
+        return subject, Role.STUDENT, "default_empty_claim"
 
     mapped = [role_map[r] for r in roles_raw if r in role_map]
     if not mapped:
@@ -298,5 +297,11 @@ def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[
 
     for candidate in (Role.ADMIN, Role.LECTURER, Role.STUDENT):
         if candidate in mapped:
-            return subject, candidate
+            return subject, candidate, "assigned"
     raise OIDCAuthorizationError("Access denied: no valid RBAC role mapped.")
+
+
+def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[str, Role]:
+    """Resolve subject and RBAC Role from native Streamlit `st.user` claims."""
+    subject, role, _status = resolve_native_streamlit_user_role_with_status(user_claims)
+    return subject, role

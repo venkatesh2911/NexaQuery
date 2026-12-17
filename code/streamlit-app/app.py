@@ -54,6 +54,7 @@ from cloud_profile import (  # noqa: E402
     is_streamlit_cloud_profile,
     list_missing_cloud_secret_names,
     resolve_native_streamlit_user_role,
+    resolve_native_streamlit_user_role_with_status,
     validate_streamlit_cloud_config,
 )
 from workspace_db import WorkspaceDatabaseError, WorkspaceDatabaseManager  # noqa: E402
@@ -1037,7 +1038,7 @@ def _enforce_streamlit_cloud_oidc() -> bool:
         user_claims = {}
 
     try:
-        subject, role = resolve_native_streamlit_user_role(user_claims)
+        subject, role, role_source = resolve_native_streamlit_user_role_with_status(user_claims)
     except OIDCAuthorizationError as exc:
         stale_tok = st.session_state.pop("auth_token", None)
         if stale_tok:
@@ -1079,7 +1080,13 @@ def _enforce_streamlit_cloud_oidc() -> bool:
     st.session_state["_auth_session"] = sess
     c_user, c_out = st.columns([4, 1])
     with c_user:
-        st.caption(f"Signed in via Auth0 OIDC as `{sess.username}` (role: `{sess.role.value}`)")
+        if role_source in ("default_missing_claim", "default_empty_claim"):
+            st.caption(
+                f"Signed in via Auth0 OIDC as `{sess.username}` | "
+                f"Effective role: `{sess.role.value}` (restricted default access — admin/review actions locked)"
+            )
+        else:
+            st.caption(f"Signed in via Auth0 OIDC as `{sess.username}` (role: `{sess.role.value}`)")
     with c_out:
         if st.button("Logout", key="btn_logout"):
             svc.logout(token)
@@ -1194,6 +1201,7 @@ def _render_human_review_panel() -> None:
             auth_kwargs: Dict[str, Any] = {}
             if rbac_enforced:
                 auth_kwargs["auth_token"] = st.session_state.get("auth_token")
+                auth_kwargs["auth_service"] = get_auth_service()
             st.json(summarize_feedback(**auth_kwargs))
             if not hasattr(st, "selectbox"):
                 return
@@ -1411,6 +1419,7 @@ def _render_operator_recovery_panel() -> None:
                 rec_kwargs: Dict[str, Any] = {}
                 if rbac_enforced:
                     rec_kwargs["auth_token"] = st.session_state.get("auth_token")
+                    rec_kwargs["auth_service"] = get_auth_service()
                 rec_summary = reconcile_local_recovery(**rec_kwargs)
                 st.json(rec_summary)
             except (AuthError, OSError, RuntimeError) as exc:
