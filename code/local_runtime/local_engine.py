@@ -77,6 +77,8 @@ from flow_router import (  # noqa: E402
 from local_db import (  # noqa: E402
     LocalEC2Database,
     LocalSQLResult,
+    PostgresEC2Database,
+    compute_pricing_freshness,
     generate_local_sql,
     resolve_active_pricing_source,
 )
@@ -153,9 +155,14 @@ def _build_pricing_provenance_from_manifest(
         "freshness_status": (
             "mocked_test_snapshot" if active_manifest.get("is_mock_source") else "refreshed_snapshot"
         ),
+        "pricing_freshness": compute_pricing_freshness(
+            last_refresh, str(active_manifest.get("publication_or_effective_date") or "")
+        ),
         "pricing_region": str(active_manifest.get("region") or "UNKNOWN"),
         "pricing_location": str(active_manifest.get("pricing_location") or "UNKNOWN"),
         "pricing_scope": str(active_manifest.get("pricing_scope") or "single_region"),
+        "operating_system": "Linux",
+        "currency": str(active_manifest.get("currency") or "USD"),
         "known_limitations": warnings
         + ["Point-in-time single-region snapshot (not real-time live or global AWS pricing)."],
     }
@@ -265,6 +272,12 @@ def get_local_data_status(
         except Exception:  # noqa: BLE001
             db_obj = None
 
+    if active_manifest is None and csv_path is None and active_csv_path is None:
+        pg_man = getattr(db_obj, "active_manifest", None) if db_obj is not None else None
+        if isinstance(pg_man, dict) and pg_man.get("storage_backend") == "POSTGRESQL":
+            active_manifest = pg_man
+            pricing_fallback_note = None
+
     ret_obj = retriever
     if ret_obj is None and zip_path is None:
         try:
@@ -303,9 +316,14 @@ def get_local_data_status(
         csv_warnings = _sanitize_dataset_messages(list(q_man.get("warnings") or []), eff_csv)
         last_refresh = str(active_manifest.get("last_successful_refresh_date") or man_prov["retrieval_timestamp"])
         refresh_label = man_prov["freshness_status"]
+        db_backend_label = str(
+            active_manifest.get("storage_backend")
+            or (getattr(db_obj, "backend", None) if db_obj is not None else None)
+            or "LOCAL_SQLITE"
+        )
         csv_entry = {
             "source_name": man_prov["source_name"],
-            "dataset_role": "Pricing Database (LOCAL_SQLITE)",
+            "dataset_role": f"Pricing Database ({db_backend_label})",
             "source_type": refresh_label,
             "is_live_data": False,
             "publisher_owner": man_prov["publisher_owner"],
@@ -313,6 +331,9 @@ def get_local_data_status(
             "pricing_region": man_prov["pricing_region"],
             "pricing_location": man_prov["pricing_location"],
             "pricing_scope": man_prov["pricing_scope"],
+            "operating_system": man_prov.get("operating_system", "Linux"),
+            "currency": man_prov.get("currency", "USD"),
+            "pricing_freshness": man_prov.get("pricing_freshness", "unknown"),
             "license_terms": man_prov["license_terms"],
             "license_evidence": man_prov["license_evidence"],
             "last_successful_refresh_date": last_refresh,
@@ -479,8 +500,24 @@ def get_local_retriever() -> LocalDocumentRetriever:
     return _RETRIEVER
 
 
-def get_local_database() -> LocalEC2Database:
+def get_local_database() -> Any:
     global _LOCAL_DB
+    try:
+        from auth import get_active_shared_store
+
+        shared = get_active_shared_store()
+    except Exception:
+        shared = None
+    if shared is not None and callable(getattr(shared, "get_active_ec2_pricing_metadata", None)):
+        try:
+            pg_db = PostgresEC2Database(shared)
+            if pg_db.row_count > 0:
+                return pg_db
+        except Exception as exc:
+            logger.warning(
+                "PostgreSQL EC2 pricing unavailable (%s); falling back to local SQLite CSV",
+                redact_error_details(exc),
+            )
     if _LOCAL_DB is None:
         with _SINGLETON_LOCK:
             if _LOCAL_DB is None:
@@ -500,20 +537,26 @@ def _build_extractive_answer(
 
     if sql_res is not None:
         if sql_res.execution_status == "success":
+            backend_name = getattr(sql_res, "backend", "LOCAL_SQLITE") or "LOCAL_SQLITE"
             reg_code = getattr(sql_res, "pricing_region", "UNKNOWN") or "UNKNOWN"
             loc_name = getattr(sql_res, "pricing_location", "UNKNOWN") or "UNKNOWN"
             ds_name = getattr(sql_res, "dataset_name", "ec2_pricing_762.csv") or "ec2_pricing_762.csv"
+            pub_date = getattr(sql_res, "publication_or_effective_date", "UNKNOWN") or "UNKNOWN"
+            fetch_ts = getattr(sql_res, "fetch_timestamp", "UNKNOWN") or "UNKNOWN"
+            fresh_lbl = getattr(sql_res, "freshness_status", "unknown") or "unknown"
             reg_label = (
-                f"Region: `{reg_code}` ({loc_name}) — single-region pricing, NOT global/live AWS pricing"
+                f"Region: `{reg_code}` ({loc_name}) — single-region AWS Bulk snapshot (NOT global/live AWS pricing | "
+                f"OS: Linux | Currency: USD | Effective: `{pub_date}` | Fetched: `{fetch_ts}` | Freshness: `{fresh_lbl}`; "
+                "Spot pricing excluded without AWS credentials)"
                 if reg_code != "UNKNOWN"
                 else "static bundled snapshot, NOT live/current AWS pricing | Region: `UNKNOWN` (not global)"
             )
             if sql_res.rows:
                 header_label = (
-                    f"**Database Facts (`LOCAL_SQLITE` over `{ds_name}` | {reg_label}, "
+                    f"**Database Facts (`{backend_name}` over `{ds_name}` | {reg_label}, "
                     f"TRUNCATED to {sql_res.returned_row_count} rows — additional matching rows exist):**\n"
                     if sql_res.truncated
-                    else f"**Database Facts (`LOCAL_SQLITE` over `{ds_name}` | {reg_label}):**\n"
+                    else f"**Database Facts (`{backend_name}` over `{ds_name}` | {reg_label}):**\n"
                 )
                 sections.append(
                     header_label
@@ -521,7 +564,7 @@ def _build_extractive_answer(
                 )
             else:
                 sections.append(
-                    f"**Database Result (`LOCAL_SQLITE` | {reg_label}):** Query executed successfully and returned 0 matching rows."
+                    f"**Database Result (`{backend_name}` | {reg_label}):** Query executed successfully and returned 0 matching rows."
                 )
         else:
             sections.append(
@@ -1389,11 +1432,12 @@ def _process_local_query_scoped(
                         if isinstance(active_man, dict)
                         else FreshnessStatus.UNKNOWN.value
                     )
+                    sql_backend_label = getattr(sql_res, "backend", "LOCAL_SQLITE") or "LOCAL_SQLITE"
                     evidence_items.append(
                         EvidenceItem(
                             evidence_id="local-sql-1",
                             evidence_type=EvidenceType.DATABASE.value,
-                            source_name="LOCAL_SQLITE",
+                            source_name=sql_backend_label,
                             publisher=(
                                 str(active_man.get("source_publisher"))
                                 if isinstance(active_man, dict) and active_man.get("source_publisher")
@@ -1417,21 +1461,22 @@ def _process_local_query_scoped(
                             freshness_status=ev_freshness,
                             validation_status=ValidationStatus.VALID.value,
                             validation_notes=(
-                                f"Executed on LOCAL_SQLITE over {ds_name} (Region: {reg_code}; "
+                                f"Executed on {sql_backend_label} over {ds_name} (Region: {reg_code}; "
                                 f"Spot column excluded; result truncated to {sql_res.returned_row_count} rows, additional rows exist)."
                                 if sql_res.truncated
-                                else f"Executed on LOCAL_SQLITE over {ds_name} (Region: {reg_code}; Spot column excluded)."
+                                else f"Executed on {sql_backend_label} over {ds_name} (Region: {reg_code}; Spot column excluded)."
                             ),
-                            source_type="static_snapshot",
+                            source_type="postgres_pricing_snapshot" if sql_backend_label == "POSTGRESQL" else "static_snapshot",
                         )
                     )
             else:
                 sql_failed = True
+                sql_backend_label = getattr(sql_res, "backend", "LOCAL_SQLITE") or "LOCAL_SQLITE"
                 evidence_items.append(
                     EvidenceItem(
                         evidence_id="local-sql-err",
                         evidence_type=EvidenceType.DATABASE.value,
-                        source_name="LOCAL_SQLITE",
+                        source_name=sql_backend_label,
                         dataset_id="ec2_pricing_762.csv",
                         sql_query_reference=sql_res.sql_query,
                         content=sql_res.returned_information,
@@ -1591,17 +1636,23 @@ def _process_local_query_scoped(
         else "UNKNOWN"
     )
 
+    resolved_sql_backend = (
+        (getattr(sql_res, "backend", None) or "LOCAL_SQLITE")
+        if sql_requested
+        else None
+    )
+    resolved_prov_db = local_db if local_db is not None else (active_db if sql_invoked else None)
     return {
         "execution_mode": "LOCAL",
         "answer_mode": answer_mode,
         "ai_provider": ai_provider_info,
-        "sql_backend": "LOCAL_SQLITE" if sql_requested else None,
+        "sql_backend": resolved_sql_backend,
         "pricing_region": active_pricing_region,
         "pricing_location": active_pricing_location,
         "correlation_id": req_id,
         "duration_ms": duration_ms,
         "diagnostics": diagnostics,
-        "source_provenance": resolve_query_source_provenance(local_db),
+        "source_provenance": resolve_query_source_provenance(resolved_prov_db),
         "answer": raw_answer,
         "source": legacy_source,
         "evidence": [item.to_dict() for item in evidence_items],

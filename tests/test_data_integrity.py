@@ -266,12 +266,21 @@ class TestMission12ProvenanceFreshnessAndTrust(unittest.TestCase):
         self.assertEqual(status["last_successful_refresh_date"], "UNKNOWN")
         self.assertNotIn(today_prefix, status["last_successful_refresh_date"])
 
-        # 2. Active us-east-1 snapshot verification (1,288 rows, verified publication/fetch timestamps)
+        # 2. Active us-east-1 snapshot verification (dynamically verified against active_manifest.json)
+        import json as _json
+        from local_db import DEFAULT_ACTIVE_MANIFEST_PATH as _ACT_MAN
+        _act_man = _json.loads(_ACT_MAN.read_text(encoding="utf-8"))
+        _expected_count = int(_act_man["record_count"])
+        _expected_missing_res = int(_act_man["quality"]["missing_reserved_count"])
         active_status = get_local_data_status()
         self.assertFalse(active_status["is_live_data"])
         self.assertEqual(active_status["freshness_status"], "refreshed_snapshot")
-        self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["quality"]["record_count"], 1288)
-        self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["quality"]["missing_reserved_rows"], 544)
+        self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["quality"]["record_count"], _expected_count)
+        self.assertGreater(_expected_missing_res, 0)
+        self.assertEqual(
+            active_status["datasets"]["ec2_pricing_csv"]["quality"]["missing_reserved_rows"],
+            _expected_missing_res,
+        )
         self.assertEqual(active_status["datasets"]["ec2_pricing_csv"]["pricing_region"], "us-east-1")
 
         csv_ds = status["datasets"]["ec2_pricing_csv"]

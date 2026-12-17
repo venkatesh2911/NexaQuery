@@ -28,6 +28,10 @@ MAX_QUERY_LENGTH = 2000
 MAX_SESSION_ID_LENGTH = 100
 
 _REDACTION_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"(postgres(?:ql)?://)([^:@/\s]+):([^@/\s]+)@", re.IGNORECASE),
+        r"\1[REDACTED_USER]:[REDACTED_PASSWORD]@",
+    ),
     (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
     (
         re.compile(

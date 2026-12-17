@@ -982,6 +982,7 @@ def _enforce_streamlit_cloud_oidc() -> bool:
     Enforce native Streamlit Auth0 OIDC (`st.login()`, `st.user`, `st.logout()`)
     with explicit RBAC and Neon PostgreSQL shared session persistence.
     """
+    apply_streamlit_secrets_to_env()
     ok_cfg, cfg_msg = validate_streamlit_cloud_config()
     if not ok_cfg:
         missing_info = list_missing_cloud_secret_names()
@@ -996,7 +997,7 @@ def _enforce_streamlit_cloud_oidc() -> bool:
         svc = get_auth_service()
     except Exception as exc:
         st.error(
-            f"Shared Neon PostgreSQL persistence unavailable (failing closed): {type(exc).__name__}"
+            f"Shared Neon PostgreSQL persistence unavailable (failing closed): {redact_error_details(exc)}"
         )
         return False
 

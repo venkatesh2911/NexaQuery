@@ -747,11 +747,17 @@ class TestRealStreamlitAppTest05(unittest.TestCase):
                         + [c.value for c in ds_exps[0].caption]
                         + [w.value for w in ds_exps[0].warning]
                     )
+                    import json as _json
+                    from local_db import DEFAULT_ACTIVE_MANIFEST_PATH as _ACT_MAN
+                    _act_man = _json.loads(_ACT_MAN.read_text(encoding="utf-8"))
+                    _exp_count = int(_act_man["record_count"])
+                    _exp_missing_res = int(_act_man["quality"]["missing_reserved_count"])
+                    _exp_spot = int(_act_man["quality"]["unpopulated_spot_count"])
                     self.assertIn("REFRESHED PRICING SNAPSHOT", ds_txt)
-                    self.assertIn("Records: `1288`", ds_txt)
+                    self.assertIn(f"Records: `{_exp_count}`", ds_txt)
                     self.assertIn("Pricing Region: `us-east-1`", ds_txt)
-                    self.assertIn("missing_reserved_rows=`544`", ds_txt)
-                    self.assertIn("unpopulated_spot_rows=`1288`", ds_txt)
+                    self.assertIn(f"missing_reserved_rows=`{_exp_missing_res}`", ds_txt)
+                    self.assertIn(f"unpopulated_spot_rows=`{_exp_spot}`", ds_txt)
 
                     for q, route in [
                         ("What is the hourly price of t3.micro?", "DATABASE"),

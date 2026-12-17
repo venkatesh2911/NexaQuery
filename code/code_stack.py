@@ -248,7 +248,8 @@ class CodeStack(Stack):
                         os.getcwd(),
                         self.ASSETS_FOLDER_NAME,
                         self.ATHENA_DATA_DESTINATION_PREFIX,
-                    )
+                    ),
+                    exclude=["**/staging/**", "**/backups/**", "**/.refresh.lock", "**/*.tmp"],
                 )
             ],
             destination_bucket=athena_bucket,

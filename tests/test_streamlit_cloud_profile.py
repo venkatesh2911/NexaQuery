@@ -482,6 +482,238 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             self.assertIn("NEXAQUERY_DATABASE_URL", miss["missing_required"])
             self.assertIn("[auth].redirect_uri", miss["missing_required"])
 
+    def test_09_neon_pooler_connections_avoid_startup_options_and_redact_secrets(self) -> None:
+        import shared_store
+        import workspace_db
+
+        captured_calls = []
+
+        class _FakeCursor:
+            def __init__(self, sql_log):
+                self._sql_log = sql_log
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, sql, params=None):
+                self._sql_log.append((str(sql), params))
+
+            def fetchone(self):
+                return (3,)
+
+            def fetchall(self):
+                return []
+
+        class _FakeConn:
+            def __init__(self):
+                self.closed = False
+                self.sql_log = []
+
+            def cursor(self):
+                return _FakeCursor(self.sql_log)
+
+            def execute(self, sql, params=None):
+                self.sql_log.append((str(sql), params))
+                return self
+
+            def commit(self):
+                return None
+
+            def rollback(self):
+                return None
+
+            def close(self):
+                self.closed = True
+
+        fake_conn = _FakeConn()
+
+        def _fake_connect(dsn, **kwargs):
+            captured_calls.append((dsn, kwargs))
+            return fake_conn
+
+        pooler_dsn = "postgresql://neondb_owner:SuperSecretPw99@ep-demo-pooler.us-east-2.aws.neon.tech/neondb"
+        with patch.object(shared_store.psycopg, "connect", side_effect=_fake_connect):
+            store = shared_store.PostgresSharedStore(pooler_dsn)
+            with store._connection():
+                pass
+            store.close()
+
+        self.assertGreaterEqual(len(captured_calls), 1)
+        used_dsn, used_kwargs = captured_calls[0]
+        self.assertNotIn("options", used_kwargs)
+        self.assertIn("sslmode=require", used_dsn)
+        sql_texts = [s for s, _ in fake_conn.sql_log]
+        self.assertTrue(any("SET LOCAL statement_timeout = 5000;" in s for s in sql_texts))
+
+        def _failing_connect(dsn, **kwargs):
+            raise shared_store.psycopg.OperationalError(
+                f"connection failed for {dsn} password=AnotherSecret123"
+            )
+
+        with patch.object(shared_store.psycopg, "connect", side_effect=_failing_connect):
+            with self.assertRaises(shared_store.PersistenceUnavailableError) as ctx:
+                shared_store.PostgresSharedStore(pooler_dsn)
+            err_msg = str(ctx.exception)
+            self.assertNotIn("SuperSecretPw99", err_msg)
+            self.assertNotIn("AnotherSecret123", err_msg)
+
+        # Verify read-only workspace Postgres connection also avoids PgBouncer-rejected options
+        ro_calls = []
+        ro_conn = _FakeConn()
+        with patch("psycopg.connect", side_effect=lambda dsn, **kw: (ro_calls.append((dsn, kw)), ro_conn)[1]):
+            conn = workspace_db._open_readonly_postgres(pooler_dsn)
+            self.assertIs(conn, ro_conn)
+        self.assertNotIn("options", ro_calls[0][1])
+        self.assertIn("sslmode=require", ro_calls[0][0])
+        ro_sqls = [s for s, _ in ro_conn.sql_log]
+        self.assertIn("SET TRANSACTION READ ONLY", ro_sqls)
+        self.assertIn("SET LOCAL statement_timeout = 5000", ro_sqls)
+
+    def test_10_postgres_ec2_pricing_adapter_and_freshness_labeling(self) -> None:
+        from datetime import datetime, timezone
+        from local_db import PostgresEC2Database, compute_pricing_freshness, generate_local_sql
+        from local_engine import process_local_query
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self.assertEqual(compute_pricing_freshness(now_iso), "current")
+        self.assertEqual(compute_pricing_freshness("2020-01-01T00:00:00+00:00"), "stale")
+        self.assertEqual(compute_pricing_freshness("UNKNOWN"), "unknown")
+
+        class _FakePricingStore:
+            def get_active_ec2_pricing_metadata(self):
+                return {
+                    "schema_version": "1.0.0",
+                    "source_publisher": "Amazon Web Services",
+                    "source_name": "AWS Price List Bulk API - AmazonEC2",
+                    "source_urls": {
+                        "offer_json": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.json"
+                    },
+                    "offer_version": "20261217000000",
+                    "publication_or_effective_date": now_iso,
+                    "fetch_timestamp": now_iso,
+                    "activated_at": now_iso,
+                    "region": "us-east-1",
+                    "pricing_location": "US East (N. Virginia)",
+                    "currency": "USD",
+                    "checksum": "sha256:" + ("a" * 64),
+                    "record_count": 1288,
+                    "quality": {"missing_reserved_count": 544, "unpopulated_spot_count": 1288, "duplicate_count": 0},
+                    "spot_pricing_available": False,
+                    "validation_status": "VALID_WITH_WARNINGS",
+                    "storage_backend": "POSTGRESQL",
+                }
+
+            def execute_readonly_ec2_sql(self, sql, max_rows=100):
+                return (
+                    [
+                        {
+                            "instance_name": "t3.micro",
+                            "number_vcpus": 2,
+                            "instance_memory_gib": 1.0,
+                            "on_demand_hourly_price": 0.0104,
+                            "linux_reserved_cost_1_year_hourly": None,
+                            "network_performance": "Low to Moderate",
+                        }
+                    ],
+                    False,
+                )
+
+        pg_db = PostgresEC2Database(_FakePricingStore())
+        # AthenaGuard rejects DDL, system catalogs, SELECT *, and excluded Spot column
+        self.assertEqual(pg_db.execute_sql("DROP TABLE ec2_pricing;").execution_status, "blocked")
+        self.assertEqual(pg_db.execute_sql("SELECT * FROM pg_catalog.pg_tables LIMIT 5;").execution_status, "blocked")
+        self.assertEqual(
+            pg_db.execute_sql("SELECT linux_spot_minimum_cost_hourly FROM ec2_pricing LIMIT 5;").execution_status,
+            "blocked",
+        )
+
+        safe_sql = generate_local_sql("What is the hourly price of t3.micro?")
+        self.assertIsNotNone(safe_sql)
+        sql_res = pg_db.execute_sql(safe_sql)
+        self.assertEqual(sql_res.execution_status, "success")
+        self.assertEqual(sql_res.backend, "POSTGRESQL")
+        self.assertEqual(sql_res.freshness_status, "current")
+        self.assertIn("Reserved pricing unavailable in source", sql_res.returned_information)
+
+        q_out = process_local_query(
+            "What is the hourly price of t3.micro?",
+            local_db=pg_db,
+        )
+        self.assertEqual(q_out["sql_backend"], "POSTGRESQL")
+        self.assertNotEqual(q_out["sql_backend"], "ATHENA")
+        self.assertEqual(q_out["pricing_region"], "us-east-1")
+        self.assertEqual(q_out["evidence"][0]["source_name"], "POSTGRESQL")
+        self.assertIn("0.0104", q_out["answer"])
+        self.assertIn("POSTGRESQL", q_out["answer"])
+
+    def test_11_sync_active_pricing_to_postgres_verifies_checksum(self) -> None:
+        import json
+        import tempfile
+        import sys
+        from pathlib import Path
+
+        scripts_dir = str(Path(__file__).resolve().parent.parent / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import refresh_ec2_pricing as rp
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            csv_path = tmp / "ec2_pricing_refreshed.csv"
+            man_path = tmp / "active_manifest.json"
+            csv_path.write_text(
+                "Instance_Name_Alias,Instance_Name,Instance_Memory_GiB,Number_vCPUs,"
+                "Instance_Storage_Type_and_Capacity,Network_Performance,On_Demand_hourly_price,"
+                "Linux_Reserved_Cost_1_Year_Hourly,Linux_Spot_Minimum_Cost_Hourly\n"
+                "t3.micro,t3.micro,1.0,2,EBS only,Low to Moderate,0.0104,0.0063,\n",
+                encoding="utf-8",
+            )
+            checksum = rp.compute_sha256_file(csv_path)
+            man_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "region": "us-east-1",
+                        "pricing_location": "US East (N. Virginia)",
+                        "checksum": checksum,
+                        "source_urls": {
+                            "offer_json": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.json"
+                        },
+                        "quality": {"missing_reserved_count": 0, "unpopulated_spot_count": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            synced_payload = {}
+
+            class _FakeSyncStore:
+                def __init__(self, dsn):
+                    synced_payload["dsn"] = dsn
+
+                def sync_ec2_pricing_snapshot(self, rows, manifest):
+                    synced_payload["count"] = len(rows)
+                    synced_payload["region"] = manifest.get("region")
+                    return len(rows)
+
+                def close(self):
+                    synced_payload["closed"] = True
+
+            import shared_store
+            with patch.object(shared_store, "PostgresSharedStore", _FakeSyncStore):
+                cnt = rp.sync_active_pricing_to_postgres(
+                    active_csv_path=csv_path,
+                    active_manifest_path=man_path,
+                    dsn="postgresql://user:pass@ep-demo-pooler.us-east-2.aws.neon.tech/neondb",
+                )
+            self.assertEqual(cnt, 1)
+            self.assertEqual(synced_payload["count"], 1)
+            self.assertEqual(synced_payload["region"], "us-east-1")
+            self.assertTrue(synced_payload["closed"])
+
 
 if __name__ == "__main__":
     unittest.main()

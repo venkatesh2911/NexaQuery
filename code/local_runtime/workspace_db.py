@@ -81,14 +81,32 @@ def _open_readonly_sqlite(dsn: str) -> sqlite3.Connection:
 def _open_readonly_postgres(dsn: str):
     import psycopg
     from psycopg.rows import dict_row
+    from urllib.parse import parse_qsl, urlencode, urlunparse
 
     safe_dsn = _validate_postgres_dsn(dsn)
-    return psycopg.connect(
+    parsed = urlparse(safe_dsn)
+    host = (parsed.hostname or "").strip().lower()
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    if host and host not in {"localhost", "127.0.0.1", "::1"} and "sslmode" not in {
+        k.lower() for k in params
+    }:
+        params["sslmode"] = "require"
+        safe_dsn = urlunparse(parsed._replace(query=urlencode(params)))
+
+    # Avoid startup `options` rejected by Neon PgBouncer (-pooler); set read-only + timeout inside transaction.
+    conn = psycopg.connect(
         safe_dsn,
         connect_timeout=5,
-        options="-c default_transaction_read_only=on -c statement_timeout=5000",
+        autocommit=False,
         row_factory=dict_row,
     )
+    try:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute("SET LOCAL statement_timeout = 5000")
+    except Exception:
+        conn.close()
+        raise
+    return conn
 
 
 def discover_schema(db_type: str, dsn: str) -> Dict[str, List[Dict[str, str]]]:

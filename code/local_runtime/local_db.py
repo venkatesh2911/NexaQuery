@@ -141,6 +141,36 @@ _FORBIDDEN_SQLITE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_FORBIDDEN_PG_PATTERN = re.compile(
+    r"\b(pg_catalog|information_schema|pg_sleep|dblink|pg_read_file|lo_export|copy|current_setting|set_config)\b",
+    re.IGNORECASE,
+)
+
+
+def compute_pricing_freshness(
+    fetch_ts: Optional[str],
+    pub_ts: Optional[str] = None,
+    *,
+    max_age_days: float = 7.0,
+) -> str:
+    """Classify pricing snapshot freshness cleanly as 'current', 'stale', or 'unknown'."""
+    for candidate in (fetch_ts, pub_ts):
+        raw = str(candidate or "").strip()
+        if not raw or raw.upper() in {"UNKNOWN", "UNAVAILABLE", "NONE"}:
+            continue
+        try:
+            iso = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_days = (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0
+            if age_days <= max_age_days:
+                return "current"
+            return "stale"
+        except ValueError:
+            continue
+    return "unknown"
+
 
 def format_sql_price_cell(col: str, val: Any) -> str:
     """Format a SQLite cell value while keeping SQL NULL distinct from $0 or '$None'."""
@@ -182,6 +212,10 @@ class LocalSQLResult:
     pricing_region: str = "UNKNOWN"
     pricing_location: str = "UNKNOWN"
     dataset_name: str = "ec2_pricing_762.csv"
+    publication_or_effective_date: str = "UNKNOWN"
+    fetch_timestamp: str = "UNKNOWN"
+    freshness_status: str = "unknown"
+    source_url: Optional[str] = None
 
 
 def generate_local_sql(query: str) -> Optional[str]:
@@ -338,9 +372,26 @@ class LocalEC2Database:
         if self.active_manifest is not None:
             self.pricing_region: str = str(self.active_manifest.get("region") or "UNKNOWN")
             self.pricing_location: str = str(self.active_manifest.get("pricing_location") or "UNKNOWN")
+            self.publication_or_effective_date: str = str(
+                self.active_manifest.get("publication_or_effective_date") or "UNKNOWN"
+            )
+            self.fetch_timestamp: str = str(
+                self.active_manifest.get("fetch_timestamp") or "UNKNOWN"
+            )
+            self.freshness_status: str = compute_pricing_freshness(
+                self.fetch_timestamp, self.publication_or_effective_date
+            )
+            _urls = self.active_manifest.get("source_urls")
+            self.source_url: Optional[str] = (
+                str(_urls.get("offer_json")) if isinstance(_urls, dict) and _urls.get("offer_json") else None
+            )
         else:
             self.pricing_region = "UNKNOWN"
             self.pricing_location = "UNKNOWN"
+            self.publication_or_effective_date = "UNKNOWN"
+            self.fetch_timestamp = "UNKNOWN"
+            self.freshness_status = "unknown"
+            self.source_url = None
         self.guard = guard or build_local_athena_guard()
         self.row_count: int = 0
         self.zero_spot_rows: int = 0
@@ -553,6 +604,7 @@ class LocalEC2Database:
         if not rows:
             return LocalSQLResult(
                 execution_status="success",
+                backend="LOCAL_SQLITE",
                 sql_query=val.normalized_sql,
                 rows=[],
                 returned_information="",
@@ -561,6 +613,10 @@ class LocalEC2Database:
                 pricing_region=self.pricing_region,
                 pricing_location=self.pricing_location,
                 dataset_name=self.dataset_name,
+                publication_or_effective_date=self.publication_or_effective_date,
+                fetch_timestamp=self.fetch_timestamp,
+                freshness_status=self.freshness_status,
+                source_url=self.source_url,
             )
 
         formatted_lines = [
@@ -575,6 +631,7 @@ class LocalEC2Database:
 
         return LocalSQLResult(
             execution_status="success",
+            backend="LOCAL_SQLITE",
             sql_query=val.normalized_sql,
             rows=rows,
             returned_information="\n".join(formatted_lines),
@@ -583,5 +640,174 @@ class LocalEC2Database:
             pricing_region=self.pricing_region,
             pricing_location=self.pricing_location,
             dataset_name=self.dataset_name,
+            publication_or_effective_date=self.publication_or_effective_date,
+            fetch_timestamp=self.fetch_timestamp,
+            freshness_status=self.freshness_status,
+            source_url=self.source_url,
+        )
+
+
+class PostgresEC2Database:
+    """
+    AthenaGuard-protected read-only PostgreSQL pricing adapter backed by synced
+    `ec2_pricing` / `ec2_pricing_metadata` tables (Neon / Postgres).
+    Explicitly labels every query result with backend='POSTGRESQL', NEVER 'ATHENA'.
+    """
+
+    def __init__(
+        self,
+        shared_store: Any,
+        guard: Optional[AthenaGuard] = None,
+    ) -> None:
+        self._store = shared_store
+        self.guard = guard or build_local_athena_guard()
+        meta = shared_store.get_active_ec2_pricing_metadata()
+        self.active_manifest: Optional[Dict[str, Any]] = meta if isinstance(meta, dict) else None
+        self.backend: str = "POSTGRESQL"
+        self.dataset_name: str = "ec2_pricing (Neon PostgreSQL)"
+        if self.active_manifest is not None:
+            self.pricing_region: str = str(self.active_manifest.get("region") or "UNKNOWN")
+            self.pricing_location: str = str(self.active_manifest.get("pricing_location") or "UNKNOWN")
+            self.publication_or_effective_date: str = str(
+                self.active_manifest.get("publication_or_effective_date") or "UNKNOWN"
+            )
+            self.fetch_timestamp: str = str(
+                self.active_manifest.get("fetch_timestamp") or "UNKNOWN"
+            )
+            self.freshness_status: str = compute_pricing_freshness(
+                self.fetch_timestamp, self.publication_or_effective_date
+            )
+            _urls = self.active_manifest.get("source_urls")
+            self.source_url: Optional[str] = (
+                str(_urls.get("offer_json")) if isinstance(_urls, dict) and _urls.get("offer_json") else None
+            )
+            self.row_count: int = int(self.active_manifest.get("record_count") or 0)
+            self.loaded_at: str = str(self.active_manifest.get("activated_at") or self.fetch_timestamp)
+            _qual = self.active_manifest.get("quality") or {}
+            self.unpopulated_spot_rows: int = int(_qual.get("unpopulated_spot_count") or self.row_count)
+            self.zero_spot_rows: int = 0
+            self.duplicate_instance_names: int = int(_qual.get("duplicate_count") or 0)
+            self.schema_status: str = (
+                "VALID"
+                if self.active_manifest.get("validation_status") in ("VALID", "VALID_WITH_WARNINGS")
+                else "UNKNOWN"
+            )
+        else:
+            self.pricing_region = "UNKNOWN"
+            self.pricing_location = "UNKNOWN"
+            self.publication_or_effective_date = "UNKNOWN"
+            self.fetch_timestamp = "UNKNOWN"
+            self.freshness_status = "unknown"
+            self.source_url = None
+            self.row_count = 0
+            self.loaded_at = "NOT_SEEDED"
+            self.unpopulated_spot_rows = 0
+            self.zero_spot_rows = 0
+            self.duplicate_instance_names = 0
+            self.schema_status = "UNKNOWN"
+
+    def execute_sql(self, sql: str) -> LocalSQLResult:
+        """Validate SQL with AthenaGuard + PostgreSQL read-only guard, then execute on Neon PostgreSQL."""
+        if not isinstance(sql, str) or not sql.strip():
+            return LocalSQLResult(
+                execution_status="blocked",
+                backend="POSTGRESQL",
+                error_code=ErrorCategory.SQL_VALIDATION_ERROR.value,
+                error_message="SQL query must be a non-empty string.",
+                returned_information="Blocked: empty SQL query.",
+            )
+        if len(sql) > MAX_SQL_LENGTH:
+            return LocalSQLResult(
+                execution_status="blocked",
+                backend="POSTGRESQL",
+                error_code=ErrorCategory.SQL_VALIDATION_ERROR.value,
+                error_message=f"SQL query exceeds maximum allowed length ({MAX_SQL_LENGTH} characters).",
+                returned_information="Blocked: SQL query exceeds size limit.",
+            )
+        if _FORBIDDEN_SQLITE_PATTERN.search(sql) or _FORBIDDEN_PG_PATTERN.search(sql):
+            return LocalSQLResult(
+                execution_status="blocked",
+                backend="POSTGRESQL",
+                error_code=ErrorCategory.SQL_VALIDATION_ERROR.value,
+                error_message="System catalogs or administrative PostgreSQL functions are not allowed.",
+                returned_information="Blocked: disallowed system identifier.",
+            )
+        val = self.guard.validate_and_prepare(sql)
+        if not val.is_valid or not val.normalized_sql:
+            return LocalSQLResult(
+                execution_status="blocked",
+                backend="POSTGRESQL",
+                error_code=ErrorCategory.SQL_VALIDATION_ERROR.value,
+                error_message=val.error_message or "Query rejected by AthenaGuard.",
+                returned_information=f"Blocked by AthenaGuard: {val.error_message}",
+            )
+
+        try:
+            rows, truncated = self._store.execute_readonly_ec2_sql(
+                val.normalized_sql, max_rows=MAX_SQL_RESULT_ROWS
+            )
+        except Exception as exc:
+            logger.warning(
+                "POSTGRESQL EC2 pricing query failed: %s",
+                redact_error_details(exc),
+                extra={"error_code": ErrorCategory.ATHENA_EXECUTION_ERROR.value},
+            )
+            return LocalSQLResult(
+                execution_status="failed",
+                backend="POSTGRESQL",
+                sql_query=val.normalized_sql,
+                error_code=ErrorCategory.ATHENA_EXECUTION_ERROR.value,
+                error_message="PostgreSQL pricing query execution failed.",
+                returned_information="POSTGRESQL pricing query execution failed.",
+                pricing_region=self.pricing_region,
+                pricing_location=self.pricing_location,
+                dataset_name=self.dataset_name,
+                publication_or_effective_date=self.publication_or_effective_date,
+                fetch_timestamp=self.fetch_timestamp,
+                freshness_status=self.freshness_status,
+                source_url=self.source_url,
+            )
+
+        if not rows:
+            return LocalSQLResult(
+                execution_status="success",
+                backend="POSTGRESQL",
+                sql_query=val.normalized_sql,
+                rows=[],
+                returned_information="",
+                truncated=False,
+                returned_row_count=0,
+                pricing_region=self.pricing_region,
+                pricing_location=self.pricing_location,
+                dataset_name=self.dataset_name,
+                publication_or_effective_date=self.publication_or_effective_date,
+                fetch_timestamp=self.fetch_timestamp,
+                freshness_status=self.freshness_status,
+                source_url=self.source_url,
+            )
+
+        formatted_lines = [
+            ", ".join(f"{k}={format_sql_price_cell(k, v)}" for k, v in r.items())
+            for r in rows
+        ]
+        if truncated:
+            formatted_lines.append(
+                f"[RESULT TRUNCATED: Showing first {MAX_SQL_RESULT_ROWS} rows; additional matching rows exist.]"
+            )
+        return LocalSQLResult(
+            execution_status="success",
+            backend="POSTGRESQL",
+            sql_query=val.normalized_sql,
+            rows=rows,
+            returned_information="\n".join(formatted_lines),
+            truncated=truncated,
+            returned_row_count=len(rows),
+            pricing_region=self.pricing_region,
+            pricing_location=self.pricing_location,
+            dataset_name=self.dataset_name,
+            publication_or_effective_date=self.publication_or_effective_date,
+            fetch_timestamp=self.fetch_timestamp,
+            freshness_status=self.freshness_status,
+            source_url=self.source_url,
         )
 

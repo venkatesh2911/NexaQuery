@@ -993,6 +993,50 @@ def dry_run_status(
     }
 
 
+def sync_active_pricing_to_postgres(
+    *,
+    active_csv_path: Path = DEFAULT_ACTIVE_CSV_PATH,
+    active_manifest_path: Path = DEFAULT_ACTIVE_MANIFEST_PATH,
+    dsn: Optional[str] = None,
+) -> int:
+    """
+    Validate active refreshed CSV + manifest integrity and sync them cleanly into
+    PostgreSQL (`ec2_pricing_records`, `ec2_pricing_metadata`, and `ec2_pricing` view).
+    """
+    if not active_csv_path.is_file() or not active_manifest_path.is_file():
+        raise RefreshValidationError(
+            "Active pricing CSV or active_manifest.json missing; run --fetch --activate first."
+        )
+    manifest = json.loads(active_manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or compute_sha256_file(active_csv_path) != manifest.get("checksum"):
+        raise RefreshValidationError(
+            "Active CSV checksum mismatch against active_manifest.json; aborting Postgres sync."
+        )
+    with active_csv_path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        cols = tuple(reader.fieldnames or ())
+        rows = list(reader)
+    summary = validate_refreshed_pricing_records(rows, columns=cols)
+    if not summary.is_valid:
+        raise RefreshValidationError(
+            "Active CSV failed validation prior to Postgres sync: " + "; ".join(summary.errors[:5])
+        )
+
+    local_runtime_dir = str(ROOT_DIR / "code" / "local_runtime")
+    if local_runtime_dir not in sys.path:
+        sys.path.insert(0, local_runtime_dir)
+    from shared_store import PostgresSharedStore, get_database_dsn_from_env  # noqa: E402
+
+    target_dsn = dsn or get_database_dsn_from_env()
+    if not target_dsn:
+        raise RefreshValidationError("NEXAQUERY_DATABASE_URL(_FILE) is not configured for Postgres sync.")
+    store = PostgresSharedStore(target_dsn)
+    try:
+        return store.sync_ec2_pricing_snapshot(rows, manifest)
+    finally:
+        store.close()
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Safe, staged EC2 pricing refresh pipeline using official AWS Bulk Price List."
@@ -1009,6 +1053,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Validate staging/ checksums and promote into active refreshed dataset with backup.",
     )
     parser.add_argument(
+        "--sync-postgres",
+        action="store_true",
+        help="Sync activated EC2 pricing CSV and manifest metadata into shared PostgreSQL.",
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=DEFAULT_TIMEOUT_SECONDS,
@@ -1016,7 +1065,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not args.fetch and not args.activate:
+    if not args.fetch and not args.activate and not args.sync_postgres:
         print(json.dumps(dry_run_status(region=args.region), indent=2))
         return 0
 
@@ -1027,6 +1076,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.activate:
             act = activate_staged_pricing()
             print(json.dumps({"stage": "activated", "backup": act["backup_created"], "manifest": act["manifest"]}, indent=2))
+        if args.sync_postgres:
+            synced = sync_active_pricing_to_postgres()
+            print(json.dumps({"stage": "synced_postgres", "rows_synced": synced}, indent=2))
     except (RefreshValidationError, TimeoutError, RuntimeError) as exc:
         print(json.dumps({"error": str(exc)}, indent=2), file=sys.stderr)
         return 1

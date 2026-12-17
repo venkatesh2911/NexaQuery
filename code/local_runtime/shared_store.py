@@ -218,6 +218,64 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
         CREATE INDEX IF NOT EXISTS idx_ws_db_ws ON workspace_db_connections (workspace_id, owner_user_id);
         """,
     ),
+    (
+        3,
+        "ec2_pricing_snapshot",
+        """
+        CREATE TABLE IF NOT EXISTS ec2_pricing_metadata (
+            dataset_key TEXT PRIMARY KEY,
+            source_publisher TEXT NOT NULL,
+            source_name TEXT NOT NULL,
+            offer_url TEXT NOT NULL,
+            offer_version TEXT NOT NULL,
+            publication_or_effective_date TEXT NOT NULL,
+            fetch_timestamp TEXT NOT NULL,
+            activated_at TEXT NOT NULL,
+            region TEXT NOT NULL,
+            pricing_location TEXT NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'USD',
+            checksum TEXT NOT NULL,
+            record_count INTEGER NOT NULL,
+            missing_reserved_count INTEGER NOT NULL DEFAULT 0,
+            unpopulated_spot_count INTEGER NOT NULL DEFAULT 0,
+            spot_pricing_available BOOLEAN NOT NULL DEFAULT FALSE,
+            spot_status_note TEXT NOT NULL DEFAULT 'AWS EC2 Spot pricing unavailable without authenticated AWS ec2:DescribeSpotPriceHistory.',
+            validation_status TEXT NOT NULL,
+            license_terms TEXT NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE TABLE IF NOT EXISTS ec2_pricing_records (
+            id BIGSERIAL PRIMARY KEY,
+            instance_name_alias TEXT NOT NULL,
+            instance_name TEXT NOT NULL,
+            instance_memory_gib DOUBLE PRECISION NOT NULL,
+            number_vcpus INTEGER NOT NULL,
+            instance_storage_type_and_capacity TEXT NOT NULL,
+            network_performance TEXT NOT NULL,
+            on_demand_hourly_price DOUBLE PRECISION NOT NULL,
+            linux_reserved_cost_1_year_hourly DOUBLE PRECISION,
+            region TEXT NOT NULL DEFAULT 'us-east-1',
+            pricing_location TEXT NOT NULL DEFAULT 'US East (N. Virginia)',
+            operating_system TEXT NOT NULL DEFAULT 'Linux',
+            currency TEXT NOT NULL DEFAULT 'USD',
+            is_active BOOLEAN NOT NULL DEFAULT TRUE
+        );
+        CREATE INDEX IF NOT EXISTS idx_ec2_pricing_rec_lower_name
+            ON ec2_pricing_records (LOWER(instance_name));
+        CREATE OR REPLACE VIEW ec2_pricing AS
+            SELECT
+                instance_name_alias,
+                instance_name,
+                instance_memory_gib,
+                number_vcpus,
+                instance_storage_type_and_capacity,
+                network_performance,
+                on_demand_hourly_price,
+                linux_reserved_cost_1_year_hourly
+            FROM ec2_pricing_records
+            WHERE is_active = TRUE;
+        """,
+    ),
 ]
 
 
@@ -250,17 +308,54 @@ class PostgresSharedStore:
         # Verify connectivity and apply migrations on startup (fail closed on failure)
         self.apply_migrations()
 
+    @staticmethod
+    def _normalize_postgres_dsn(dsn: str) -> str:
+        from urllib.parse import parse_qsl, urlencode, urlunparse
+
+        raw = str(dsn or "").strip()
+        if not raw.lower().startswith(("postgres://", "postgresql://")):
+            return raw
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").strip().lower()
+        params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        if host and host not in {"localhost", "127.0.0.1", "::1"} and "sslmode" not in {
+            k.lower() for k in params
+        }:
+            params["sslmode"] = "require"
+            parsed = parsed._replace(query=urlencode(params))
+            return urlunparse(parsed)
+        return raw
+
+    @staticmethod
+    def redact_postgres_error(exc: BaseException, dsn: str = "") -> str:
+        msg = str(exc or "").strip()
+        if dsn:
+            msg = msg.replace(dsn, redact_db_dsn(dsn))
+        msg = re.sub(
+            r"(postgres(?:ql)?://)([^:@/\s]+):([^@/\s]+)@",
+            r"\1[REDACTED_USER]:[REDACTED_PASSWORD]@",
+            msg,
+            flags=re.IGNORECASE,
+        )
+        msg = re.sub(r"(?i)(password|secret|token)\s*[:=]\s*\S+", r"\1=[REDACTED]", msg)
+        first_line = msg.splitlines()[0].strip() if msg else ""
+        return first_line[:180]
+
     def _new_connection(self) -> psycopg.Connection[Any]:
+        normalized_dsn = self._normalize_postgres_dsn(self._dsn)
         try:
+            # Never pass PgBouncer-rejected startup options (-c statement_timeout=...) in connect();
+            # apply statement_timeout safely per transaction via SET LOCAL inside _connection().
             return psycopg.connect(
-                self._dsn,
+                normalized_dsn,
                 connect_timeout=self._connect_timeout,
-                options=f"-c statement_timeout={self._statement_timeout_ms}",
                 autocommit=False,
             )
         except psycopg.Error as exc:
+            detail = self.redact_postgres_error(exc, self._dsn)
+            suffix = f": {detail}" if detail else ""
             raise PersistenceUnavailableError(
-                f"Unable to connect to PostgreSQL ({type(exc).__name__})."
+                f"Unable to connect to PostgreSQL ({type(exc).__name__}){suffix}."
             ) from exc
 
     @contextmanager
@@ -277,6 +372,10 @@ class PostgresSharedStore:
         if conn is None:
             conn = self._new_connection()
         try:
+            with conn.cursor() as _cur:
+                _cur.execute(
+                    f"SET LOCAL statement_timeout = {int(self._statement_timeout_ms)};"
+                )
             yield conn
             conn.commit()
         except Exception:
@@ -566,6 +665,210 @@ class PostgresSharedStore:
                 return False, len(rows)
             expected_prev = entry_hash
         return True, len(rows)
+
+    # --- Synced EC2 Pricing Snapshot & Read-Only PostgreSQL Queries ---
+    def sync_ec2_pricing_snapshot(
+        self, rows: List[Dict[str, Any]], manifest: Dict[str, Any]
+    ) -> int:
+        if not rows:
+            raise ValueError("Cannot sync empty EC2 pricing rows.")
+        region = str(manifest.get("region") or "us-east-1").strip()
+        pricing_location = str(
+            manifest.get("pricing_location") or "US East (N. Virginia)"
+        ).strip()
+        src_urls = (
+            manifest.get("source_urls")
+            if isinstance(manifest.get("source_urls"), dict)
+            else {}
+        )
+        quality = (
+            manifest.get("quality") if isinstance(manifest.get("quality"), dict) else {}
+        )
+        offer_url = str(src_urls.get("offer_json") or "")
+        spot_available = bool(manifest.get("spot_pricing_available", False))
+        spot_note = str(
+            manifest.get("spot_pricing_note")
+            or "AWS EC2 Spot pricing requires authenticated AWS ec2:DescribeSpotPriceHistory; Spot values are excluded and never invented."
+        )
+        params = []
+        for row in rows:
+            raw_res = row.get("Linux_Reserved_Cost_1_Year_Hourly")
+            res_val = (
+                float(raw_res)
+                if raw_res is not None and str(raw_res).strip() != ""
+                else None
+            )
+            params.append(
+                (
+                    str(row["Instance_Name_Alias"]).strip(),
+                    str(row["Instance_Name"]).strip(),
+                    float(str(row["Instance_Memory_GiB"]).strip()),
+                    int(float(str(row["Number_vCPUs"]).strip())),
+                    str(row["Instance_Storage_Type_and_Capacity"]).strip(),
+                    str(row["Network_Performance"]).strip(),
+                    float(str(row["On_Demand_hourly_price"]).strip()),
+                    res_val,
+                    region,
+                    pricing_location,
+                    "Linux",
+                    "USD",
+                    True,
+                )
+            )
+        with self._connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM ec2_pricing_records;")
+                cur.executemany(
+                    """
+                    INSERT INTO ec2_pricing_records (
+                        instance_name_alias,
+                        instance_name,
+                        instance_memory_gib,
+                        number_vcpus,
+                        instance_storage_type_and_capacity,
+                        network_performance,
+                        on_demand_hourly_price,
+                        linux_reserved_cost_1_year_hourly,
+                        region,
+                        pricing_location,
+                        operating_system,
+                        currency,
+                        is_active
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                    """,
+                    params,
+                )
+                cur.execute(
+                    """
+                    INSERT INTO ec2_pricing_metadata (
+                        dataset_key,
+                        source_publisher,
+                        source_name,
+                        offer_url,
+                        offer_version,
+                        publication_or_effective_date,
+                        fetch_timestamp,
+                        activated_at,
+                        region,
+                        pricing_location,
+                        currency,
+                        checksum,
+                        record_count,
+                        missing_reserved_count,
+                        unpopulated_spot_count,
+                        spot_pricing_available,
+                        spot_status_note,
+                        validation_status,
+                        license_terms,
+                        updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (dataset_key) DO UPDATE SET
+                        source_publisher = EXCLUDED.source_publisher,
+                        source_name = EXCLUDED.source_name,
+                        offer_url = EXCLUDED.offer_url,
+                        offer_version = EXCLUDED.offer_version,
+                        publication_or_effective_date = EXCLUDED.publication_or_effective_date,
+                        fetch_timestamp = EXCLUDED.fetch_timestamp,
+                        activated_at = EXCLUDED.activated_at,
+                        region = EXCLUDED.region,
+                        pricing_location = EXCLUDED.pricing_location,
+                        currency = EXCLUDED.currency,
+                        checksum = EXCLUDED.checksum,
+                        record_count = EXCLUDED.record_count,
+                        missing_reserved_count = EXCLUDED.missing_reserved_count,
+                        unpopulated_spot_count = EXCLUDED.unpopulated_spot_count,
+                        spot_pricing_available = EXCLUDED.spot_pricing_available,
+                        spot_status_note = EXCLUDED.spot_status_note,
+                        validation_status = EXCLUDED.validation_status,
+                        license_terms = EXCLUDED.license_terms,
+                        updated_at = NOW();
+                    """,
+                    (
+                        "active",
+                        str(manifest.get("source_publisher") or "Amazon Web Services"),
+                        str(manifest.get("source_name") or "AWS Price List Bulk API - AmazonEC2"),
+                        offer_url,
+                        str(manifest.get("offer_version") or "UNKNOWN"),
+                        str(manifest.get("publication_or_effective_date") or "UNKNOWN"),
+                        str(manifest.get("fetch_timestamp") or "UNKNOWN"),
+                        str(manifest.get("activated_at") or manifest.get("fetch_timestamp") or "UNKNOWN"),
+                        region,
+                        pricing_location,
+                        "USD",
+                        str(manifest.get("checksum") or ""),
+                        len(params),
+                        int(quality.get("missing_reserved_count") or 0),
+                        int(quality.get("unpopulated_spot_count") or len(params)),
+                        spot_available,
+                        spot_note,
+                        str(manifest.get("validation_status") or "VALID_WITH_WARNINGS"),
+                        str(
+                            manifest.get("license_terms")
+                            or "AWS Price List Bulk API public pricing terms (Amazon Web Services)"
+                        ),
+                    ),
+                )
+        return len(params)
+
+    def get_active_ec2_pricing_metadata(self) -> Optional[Dict[str, Any]]:
+        with self._connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT source_publisher, source_name, offer_url, offer_version,
+                           publication_or_effective_date, fetch_timestamp, activated_at,
+                           region, pricing_location, currency, checksum, record_count,
+                           missing_reserved_count, unpopulated_spot_count,
+                           spot_pricing_available, spot_status_note, validation_status,
+                           license_terms
+                    FROM ec2_pricing_metadata
+                    WHERE dataset_key = 'active'
+                    LIMIT 1;
+                    """
+                )
+                row = cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "schema_version": "1.0.0",
+            "source_publisher": row[0],
+            "source_name": row[1],
+            "source_urls": {"offer_json": row[2]},
+            "offer_version": row[3],
+            "publication_or_effective_date": row[4],
+            "fetch_timestamp": row[5],
+            "activated_at": row[6],
+            "region": row[7],
+            "pricing_location": row[8],
+            "currency": row[9],
+            "checksum": row[10],
+            "record_count": int(row[11]),
+            "quality": {
+                "missing_reserved_count": int(row[12]),
+                "unpopulated_spot_count": int(row[13]),
+                "duplicate_count": 0,
+            },
+            "spot_pricing_available": bool(row[14]),
+            "spot_pricing_note": row[15],
+            "validation_status": row[16],
+            "license_terms": row[17],
+            "storage_backend": "POSTGRESQL",
+        }
+
+    def execute_readonly_ec2_sql(
+        self, sql: str, max_rows: int = 100
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """Execute an AthenaGuard-validated SELECT strictly inside a read-only PostgreSQL transaction."""
+        limit = max(1, min(int(max_rows), 100))
+        with self._connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SET TRANSACTION READ ONLY;")
+                cur.execute(sql)
+                cols = [desc.name for desc in (cur.description or [])]
+                fetched = cur.fetchmany(limit + 1)
+        truncated = len(fetched) > limit
+        rows = [dict(zip(cols, row)) for row in fetched[:limit]]
+        return rows, truncated
 
 
 def create_shared_store_from_env() -> Optional[PostgresSharedStore]:

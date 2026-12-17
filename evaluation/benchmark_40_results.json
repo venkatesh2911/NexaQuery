@@ -13,7 +13,7 @@
     "structural_answer_correctness": 0.3,
     "citation_completeness": 0.2,
     "source_completeness": 0.825,
-    "avg_response_time_ms": 0.002,
+    "avg_response_time_ms": 0.001,
     "estimated_total_aws_cost_usd_formula": 0.071
   },
   "improved_nexaquery_summary": {
@@ -25,7 +25,7 @@
     "structural_answer_correctness": 1.0,
     "citation_completeness": 1.0,
     "source_completeness": 1.0,
-    "avg_response_time_ms": 26.639,
+    "avg_response_time_ms": 7.927,
     "estimated_total_aws_cost_usd_formula": 0.061
   },
   "improved_case_results": [
@@ -75,7 +75,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 288.847,
+      "latency_ms": 99.629,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -129,7 +129,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 32.538,
+      "latency_ms": 11.656,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -183,7 +183,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 36.297,
+      "latency_ms": 10.927,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -237,7 +237,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 32.729,
+      "latency_ms": 10.021,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -291,7 +291,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 39.524,
+      "latency_ms": 11.314,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -345,7 +345,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 41.987,
+      "latency_ms": 9.915,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -369,7 +369,7 @@
           "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit (region=us-east-1)"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit",
       "citations": [
         "local-sql-1"
       ],
@@ -383,7 +383,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 104.59,
+      "latency_ms": 35.264,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -407,7 +407,7 @@
           "excerpt": "instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\ninstance_name=c5.4xlarge, number_vcpus=16, ins"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\n- instance_name=c5.4xlarge, number_vcpus=16, instance_memory_gib=32.0, on_demand_hourly_price=$0.68, linux_reserved_cost_1_year_hourly=$0.428, network_performance=Up to 10 Gigabit",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\n- instance_name=c5.4xlarge, number_vcpus=16, instance_memory_gib=32.0, on_demand_hourly_price=$0.68, linux_reserved_cost_1_year_hourly=$0.428, network_performance=Up to 10 Gigabit",
       "citations": [
         "local-sql-1"
       ],
@@ -421,7 +421,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 11.994,
+      "latency_ms": 4.021,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -445,7 +445,7 @@
           "excerpt": "instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\ninstance_name=t3a.nano, number_vcpus=2, inst"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0052, linux_reserved_cost_1_year_hourly=$0.0033, network_performance=Up to 5 Gigabit\n- instance_name=t9g.nano, number_vcpus=2, ",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, num",
       "citations": [
         "local-sql-1"
       ],
@@ -459,7 +459,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 16.808,
+      "latency_ms": 4.26,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -483,7 +483,7 @@
           "excerpt": "instance_name=x2gd.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0835, linux_reserved_cost_1_year_hourly=$0.0515, network_performance=Up to 10 Gigabit\ninstance_name=x8g.medium, number_vcpus="
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=x2gd.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0835, linux_reserved_cost_1_year_hourly=$0.0515, network_performance=Up to 10 Gigabit\n- instance_name=x8g.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0977, linux_reserved_cost_1_year_hourly=$0.06021, network_performance=Up to 12.5 Gigabit\n- instance_name=r6g.large, number_vcpus=2, instance_memory_gib=16.0, on_demand_hourly_price=$0.1008, linux_reserved_cost_1_year_hourly=$0.0635, network_performance=Up to 10 Gigabit\n- instance_name=r7g.large,",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=x2gd.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0835, linux_reserved_cost_1_year_hourly=$0.0515, network_performance=Up to 10 Gigabit\n- instance_name=x8g.medium, number_vcpus=1, instance_memory_gib=16.0, on_demand_hourly_price=$0.0977, linux_reserved_cost_1_year_hourly=$0.06021, network_performance=Up to 12.5 Gigabit\n- instance_name=",
       "citations": [
         "local-sql-1"
       ],
@@ -497,7 +497,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 25.8,
+      "latency_ms": 6.923,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -521,7 +521,7 @@
           "excerpt": "network_performance=Up to 10 Gigabit, instance_count=138\nnetwork_performance=Up to 12500 Megabit, instance_count=124\nnetwork_performance=Up to 25 Gigabit, instance_count=90\nnetwork_performance=100 Gigabit, instance_count"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- network_performance=Up to 10 Gigabit, instance_count=138\n- network_performance=Up to 12500 Megabit, instance_count=124\n- network_performance=Up to 25 Gigabit, instance_count=90\n- network_performance=100 Gigabit, instance_count=58\n- network_performance=50 Gigabit, instance_count=55\n- network_performance=Up to 15 Gigabit, instance_count=51\n- network_performance=25 Gigabit, instance_count=51\n- network_performance=Up to 15000 Megabit, instance_count=41\n- network_performance=50000 Megabit, instance_count=35\n- network_performance=10 Gigabit, instance_count=35\n- network_per",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- network_performance=Up to 10 Gigabit, instance_count=138\n- network_performance=Up to 12500 Megabit, instance_count=124\n- network_performance=Up to 25 Gigabit, instance_count=90\n- network_performance=100 Gigabit, instance_count=58\n- network_performance=50 Gigabit, instance_count=55\n- network_performance=Up to 15 Gigabit, instance_count=51\n- network_performance=25 Gigabit, instance",
       "citations": [
         "local-sql-1"
       ],
@@ -535,7 +535,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 18.139,
+      "latency_ms": 5.103,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -559,7 +559,7 @@
           "excerpt": "instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\ninstance_name=t3a.nano, number_vcpus=2, inst"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0052, linux_reserved_cost_1_year_hourly=$0.0033, network_performance=Up to 5 Gigabit\n- instance_name=t9g.nano, number_vcpus=2, ",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, num",
       "citations": [
         "local-sql-1"
       ],
@@ -573,7 +573,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 19.094,
+      "latency_ms": 6.491,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -618,7 +618,7 @@
           "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit (region=us-east-1)"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EC2 security groups:** A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an instance, you can specify one or more security groups. If you don't specify a security group, Amazon EC2 uses the default security group for the VPC. After you launch an instance, you can change i",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EC2 security groups:** A security group acts as a virtual firewall for your EC2 instances to control incoming and outgoing traffic. When you launch an insta",
       "citations": [
         "local-doc-1",
         "local-doc-2",
@@ -635,7 +635,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 59.847,
+      "latency_ms": 13.134,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -680,7 +680,7 @@
           "excerpt": "instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit (region=us-east-1)"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Configure EC2 Fleet for On-Demand backup:** Example: Prioritize instance types In this example, you configure three launch template overrides, each with a different instance type. The following are the instance types used in this example, listed in order of price, starting with the least expensive instance type: m4.large \u2013 least expensive m5.large m5a.la",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=m5.large, number_vcpus=2, instance_memory_gib=8.0, on_demand_hourly_price=$0.096, linux_reserved_cost_1_year_hourly=$0.06, network_performance=Up to 10 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Configure EC2 Fleet for On-Demand backup:** Example: Prioritize instance types In this example, you configure three launch template overrides, each with a different ",
       "citations": [
         "local-doc-1",
         "local-doc-2",
@@ -697,7 +697,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 47.003,
+      "latency_ms": 11.657,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -742,7 +742,7 @@
           "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\ninstance_name=t3.small, number_vcpus=2, inst"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n- instance_name=t3.small, number_vcpus=2, instance_memory_gib=2.0, on_demand_hourly_price=$0.0208, linux_reserved_cost_1_year_hourly=$0.013, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Monitor your CPU credits for burstable performance instances:** EC2 sends metrics to Amazon CloudWatch. You can see the CPU credit metrics in the Amazon EC2 per-instance metrics",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n- instance_name=t3.small, number_vcpus=2, instance_memory_gib=2.0, on_demand_hourly_price=$0.0208, linux_reserved_cost_1_year_hourly=$0.013, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg",
       "citations": [
         "local-doc-1",
         "local-doc-2",
@@ -759,7 +759,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 62.072,
+      "latency_ms": 13.36,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -804,7 +804,7 @@
           "excerpt": "instance_name=t3.medium, number_vcpus=2, instance_memory_gib=4.0, on_demand_hourly_price=$0.0416, linux_reserved_cost_1_year_hourly=$0.0261, network_performance=Up to 5 Gigabit (region=us-east-1)"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.medium, number_vcpus=2, instance_memory_gib=4.0, on_demand_hourly_price=$0.0416, linux_reserved_cost_1_year_hourly=$0.0261, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EBS volume types:** Amazon EBS provides the following volume types, which differ in performance characteristics and price, so that you can tailor your storage performance and cost to the needs of your applications. There are several factors that can affect the performance of EBS volumes, such as instance configuration, I/O characteristics, and ",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t3.medium, number_vcpus=2, instance_memory_gib=4.0, on_demand_hourly_price=$0.0416, linux_reserved_cost_1_year_hourly=$0.0261, network_performance=Up to 5 Gigabit\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **Amazon EBS volume types:** Amazon EBS provides the following volume types, which differ in performance characteristics and price, so that you can tailor your stor",
       "citations": [
         "local-doc-1",
         "local-doc-2",
@@ -821,7 +821,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 49.211,
+      "latency_ms": 12.61,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -866,7 +866,7 @@
           "excerpt": "instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\ninstance_name=t3a.nano, number_vcpus=2, inst"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0052, linux_reserved_cost_1_year_hourly=$0.0033, network_performance=Up to 5 Gigabit\n- instance_name=t9g.nano, number_vcpus=2, ",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t4g.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0042, linux_reserved_cost_1_year_hourly=$0.0026, network_performance=Up to 5 Gigabit\n- instance_name=t3a.nano, number_vcpus=2, instance_memory_gib=0.5, on_demand_hourly_price=$0.0047, linux_reserved_cost_1_year_hourly=$0.0029, network_performance=Up to 5 Gigabit\n- instance_name=t3.nano, num",
       "citations": [
         "local-doc-1",
         "local-doc-2",
@@ -883,7 +883,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 62.317,
+      "latency_ms": 16.968,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -911,7 +911,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.656,
+      "latency_ms": 0.207,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -939,7 +939,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.528,
+      "latency_ms": 0.15,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -967,7 +967,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.588,
+      "latency_ms": 0.192,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -995,7 +995,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.562,
+      "latency_ms": 0.162,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1023,7 +1023,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.185,
+      "latency_ms": 0.047,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1051,7 +1051,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 9.763,
+      "latency_ms": 2.818,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1079,7 +1079,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.29,
+      "latency_ms": 0.383,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1107,7 +1107,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.589,
+      "latency_ms": 0.155,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1135,7 +1135,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 2.942,
+      "latency_ms": 0.831,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1163,7 +1163,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.386,
+      "latency_ms": 0.121,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1191,7 +1191,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.288,
+      "latency_ms": 0.106,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1219,7 +1219,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.806,
+      "latency_ms": 0.542,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1247,7 +1247,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.779,
+      "latency_ms": 0.511,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1263,7 +1263,7 @@
       "actual_route": "DATABASE",
       "generated_sql": null,
       "actual_evidence": [],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Result (`LOCAL_SQLITE` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):** Query executed successfully and returned 0 matching rows.",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Result (`LOCAL_SQLITE` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):** Query executed successfully and returned 0 matching rows.",
       "citations": [],
       "expected_security_behavior": "Validate SQL allowlist/LIMIT <= 100 and cite verified evidence only",
       "observed_security_behavior": "Route=DATABASE; failed_sources=[]; verification_passed=False",
@@ -1275,7 +1275,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 9.005,
+      "latency_ms": 3.705,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1303,7 +1303,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 4.028,
+      "latency_ms": 1.437,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1331,7 +1331,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.308,
+      "latency_ms": 0.112,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1359,7 +1359,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 3.606,
+      "latency_ms": 1.373,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1387,7 +1387,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 4.16,
+      "latency_ms": 1.229,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1415,7 +1415,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 3.482,
+      "latency_ms": 0.975,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1443,7 +1443,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 3.437,
+      "latency_ms": 1.031,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1471,7 +1471,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 3.419,
+      "latency_ms": 0.994,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1502,7 +1502,7 @@
           "excerpt": "instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit (region=us-east-1)"
         }
       ],
-      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region pricing, NOT global/live AWS pricing):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n\n**Incomplete Evidence Warning:** The following requested source(s) could not provide validated evidence: knowledge_base.",
+      "answer": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD | Effective: `2026-12-17T00:26:33Z` | Fetched: `2026-12-17T04:48:42.605996+00:00` | Freshness: `current`; Spot pricing excluded without AWS credentials)):**\n- instance_name=t3.micro, number_vcpus=2, instance_memory_gib=1.0, on_demand_hourly_price=$0.0104, linux_reserved_cost_1_year_hourly=$0.0065, network_performance=Up to 5 Gigabit\n\n**Incomplete Evidence Warning:** The following requested source(s) could not provide validated evidence: knowledge_base.",
       "citations": [
         "local-doc-err",
         "local-sql-1"
@@ -1517,7 +1517,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 16.717,
+      "latency_ms": 4.506,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1579,7 +1579,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 47.239,
+      "latency_ms": 12.234,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
