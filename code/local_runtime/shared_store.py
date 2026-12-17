@@ -425,16 +425,17 @@ class PostgresSharedStore:
             raise PersistenceUnavailableError("Shared store is closed.")
         conn: Optional[psycopg.Connection[Any]] = None
         from_pool = False
-        try:
-            item = self._pool.get_nowait()
+        while True:
+            try:
+                item = self._pool.get_nowait()
+            except queue.Empty:
+                break
             cand, pooled_at = item if isinstance(item, tuple) else (item, None)
             if self._is_connection_usable(cand, pooled_at=pooled_at):
                 conn = cand
                 from_pool = True
-            else:
-                self._close_quietly(cand)
-        except queue.Empty:
-            conn = None
+                break
+            self._close_quietly(cand)
 
         if conn is None:
             conn = self._new_connection()

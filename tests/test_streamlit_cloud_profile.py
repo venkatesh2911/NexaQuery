@@ -1194,9 +1194,9 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             def get_session(self, session_id: str):
                 return self.sessions.get(session_id)
 
-            def revoke_session(self, session_id: str, revoked_at: float) -> bool:
+            def revoke_session(self, session_id: str) -> bool:
                 rec = self.sessions.get(session_id)
-                if not rec:
+                if not rec or rec.get("revoked"):
                     return False
                 rec["revoked"] = True
                 return True
@@ -1244,6 +1244,223 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
                 self.assertEqual(len(at_fail.text_input), 0)
         finally:
             reset_auth_service_for_tests()
+
+    def test_16_guest_concurrency_expiration_failed_tx_and_sample_pdf_rag_isolation(self) -> None:
+        import concurrent.futures
+        import secrets
+        import tempfile
+        import threading
+        import psycopg
+        import shared_store
+        from auth import AuthService, AuthenticationError, Role
+        from workspace_docs import DocumentIngestionError, WorkspaceDocumentManager
+        from workspace_store import WorkspaceAccessError, WorkspaceStore
+
+        # 1. Failed transaction rolls back, discards poisoned connection, and pool recovers cleanly
+        class _PoisonCursor:
+            def __init__(self, conn) -> None:
+                self._conn = conn
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, sql, params=None) -> None:
+                sql_str = str(sql)
+                if "RAISE_TX_ERROR" in sql_str:
+                    raise psycopg.ProgrammingError("simulated invalid query")
+                self._conn.sql_log.append(sql_str)
+
+            def fetchone(self):
+                return (3,)
+
+            def fetchall(self):
+                return []
+
+        class _PoolConn:
+            def __init__(self) -> None:
+                self.closed = False
+                self.broken = False
+                self.autocommit = False
+                self.sql_log = []
+                self.rollbacks = 0
+                self.commits = 0
+
+            def cursor(self):
+                return _PoisonCursor(self)
+
+            def execute(self, sql, params=None):
+                sql_str = str(sql)
+                if "RAISE_TX_ERROR" in sql_str:
+                    raise psycopg.ProgrammingError("simulated invalid query")
+                self.sql_log.append(sql_str)
+                return self
+
+            def rollback(self) -> None:
+                self.rollbacks += 1
+
+            def commit(self) -> None:
+                self.commits += 1
+
+            def close(self) -> None:
+                self.closed = True
+
+        pooler_dsn = "postgresql://neondb_owner:SafeTestPw123@ep-demo-pooler.us-east-2.aws.neon.tech/neondb"
+        created_pool_conns = []
+        with patch.object(shared_store.psycopg, "connect", side_effect=lambda *a, **kw: (created_pool_conns.append(_PoolConn()) or created_pool_conns[-1])):
+            store = shared_store.PostgresSharedStore(pooler_dsn)
+            try:
+                # Failed transaction inside _connection()
+                with self.assertRaises(shared_store.PersistenceUnavailableError):
+                    with store._connection() as bad_conn:
+                        bad_conn.execute("SELECT RAISE_TX_ERROR")
+                failed_conn = created_pool_conns[-1]
+                self.assertEqual(failed_conn.rollbacks, 1)
+                self.assertTrue(failed_conn.closed)
+
+                # Subsequent transaction allocates clean connection (never reuses rolled-back poisoned conn)
+                store.save_session(
+                    session_id="sess-after-err",
+                    username="guest-ok",
+                    role="student",
+                    issued_at=100.0,
+                    expires_at=500.0,
+                )
+                clean_conn = created_pool_conns[-1]
+                self.assertIsNot(clean_conn, failed_conn)
+                self.assertEqual(clean_conn.commits, 1)
+                self.assertTrue(
+                    any("SET LOCAL statement_timeout = 5000;" in s for s in clean_conn.sql_log)
+                )
+            finally:
+                store.close()
+
+        # 2. Session expiration + concurrent guest sessions against thread-safe shared store
+        class _ThreadSafeMemStore:
+            def __init__(self) -> None:
+                self._lock = threading.Lock()
+                self.sessions = {}
+
+            def save_session(self, **kw) -> None:
+                with self._lock:
+                    self.sessions[kw["session_id"]] = dict(kw, revoked=False)
+
+            def get_session(self, session_id: str):
+                with self._lock:
+                    rec = self.sessions.get(session_id)
+                    return dict(rec) if rec else None
+
+            def revoke_session(self, session_id: str) -> bool:
+                with self._lock:
+                    rec = self.sessions.get(session_id)
+                    if not rec or rec.get("revoked"):
+                        return False
+                    rec["revoked"] = True
+                    return True
+
+        mem_store = _ThreadSafeMemStore()
+        svc_exp = AuthService(session_secret=secrets.token_bytes(32), shared_store=mem_store, session_ttl_seconds=10)
+        tok_exp = svc_exp.issue_external_session("guest-exp-1", Role.STUDENT)
+        sess_exp = svc_exp.validate_session(tok_exp)
+        with patch("auth.time.time", return_value=sess_exp.expires_at + 1.0):
+            with self.assertRaises(AuthenticationError):
+                svc_exp.validate_session(tok_exp)
+        self.assertTrue(mem_store.get_session(sess_exp.session_id)["revoked"])
+
+        def _spawn_guest(i: int):
+            t = svc_exp.issue_external_session(f"guest-conc-{i}", Role.STUDENT)
+            s = svc_exp.validate_session(t)
+            return s.session_id, s.username, s.role
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            conc_results = list(ex.map(_spawn_guest, range(8)))
+        self.assertEqual(len({r[0] for r in conc_results}), 8)
+        self.assertTrue(all(r[2] == Role.STUDENT for r in conc_results))
+
+        # 3. Harmless sample PDF generation, ingestion, grounded Q&A, invalid/empty file rejection & guest isolation
+        def _build_pdf(lines):
+            stream_lines = ["BT", "/F1 12 Tf", "50 750 Td"]
+            for idx, txt in enumerate(lines):
+                esc = txt.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+                if idx > 0:
+                    stream_lines.append("0 -18 Td")
+                stream_lines.append(f"({esc}) Tj")
+            stream_lines.append("ET")
+            stream = "\n".join(stream_lines).encode("latin-1")
+            objs = [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream",
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ]
+            buf = bytearray(b"%PDF-1.4\n")
+            offs = []
+            for idx, body in enumerate(objs, 1):
+                offs.append(len(buf))
+                buf.extend(f"{idx} 0 obj\n".encode("ascii") + body + b"\nendobj\n")
+            xp = len(buf)
+            buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+            for off in offs:
+                buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+            buf.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xp}\n%%EOF\n".encode("ascii"))
+            return bytes(buf)
+
+        os.environ["NEXAQUERY_LOCAL_LLM_PROVIDER"] = "extractive"
+        os.environ["NEXAQUERY_NLI_ENABLED"] = "false"
+        uid_tag = "NQ-ACCEPT-UNIT-20261217"
+        pdf_bytes = _build_pdf(
+            [
+                "NexaQuery Acceptance Test",
+                "NexaQuery supports document retrieval and evidence-based question answering.",
+                f"Test ID: {uid_tag}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws_store = WorkspaceStore(db_path=Path(tmpdir) / "ws_pdf.db")
+            doc_mgr = WorkspaceDocumentManager(ws_store)
+            g1 = "guest-doc-owner"
+            g2 = "guest-other-visitor"
+            ws1 = ws_store.create_workspace(g1, "Guest 1 Docs")
+            conv1 = ws_store.create_conversation(g1, ws1["workspace_id"], title="PDF Q&A Chat")
+            ws_store.append_message(g1, conv1["conversation_id"], "user", "Confidential guest 1 prompt")
+
+            ing = doc_mgr.ingest_document(g1, ws1["workspace_id"], "nexaquery_acceptance.pdf", pdf_bytes)
+            self.assertGreaterEqual(ing["chunk_count"], 1)
+
+            qa = process_local_query(
+                f"What does NexaQuery support according to the NexaQuery Acceptance Test {uid_tag}?",
+                workspace_id=ws1["workspace_id"],
+                user_id=g1,
+                workspace_store=ws_store,
+            )
+            self.assertEqual(qa["route"]["route"], "DOCUMENT")
+            self.assertIn("evidence-based question answering", qa["answer"].lower())
+            self.assertIn("nexaquery_acceptance.pdf", qa.get("source", "").lower())
+
+            # Invalid file type & empty file rejection
+            with self.assertRaises(DocumentIngestionError):
+                doc_mgr.ingest_document(g1, ws1["workspace_id"], "bad.exe", b"MZ\x90\x00")
+            with self.assertRaises(DocumentIngestionError):
+                doc_mgr.ingest_document(g1, ws1["workspace_id"], "fake.pdf", b"NOT_A_PDF")
+            with self.assertRaises(DocumentIngestionError):
+                doc_mgr.ingest_document(g1, ws1["workspace_id"], "empty.pdf", b"")
+
+            # Cross-guest document, workspace & conversation isolation
+            self.assertEqual(ws_store.list_workspaces(g2), [])
+            with self.assertRaises(WorkspaceAccessError):
+                ws_store.list_documents(g2, ws1["workspace_id"])
+            with self.assertRaises(WorkspaceAccessError):
+                ws_store.list_conversations(g2, ws1["workspace_id"])
+            g2_qa = process_local_query(
+                f"What is Test ID {uid_tag}?",
+                workspace_id=ws1["workspace_id"],
+                user_id=g2,
+                workspace_store=ws_store,
+            )
+            self.assertNotIn(uid_tag, g2_qa.get("answer", ""))
 
 
 if __name__ == "__main__":
