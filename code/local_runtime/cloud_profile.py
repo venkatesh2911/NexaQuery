@@ -155,6 +155,48 @@ def validate_neon_postgres_dsn(dsn: Optional[str]) -> Tuple[bool, str]:
     return True, "PostgreSQL DSN configuration valid."
 
 
+def list_missing_cloud_secret_names(
+    secrets_mapping: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Identify missing required and optional Streamlit Cloud secret NAMES only
+    without reading or logging secret values.
+    """
+    from auth import AuthError, get_session_secret_from_env
+    from shared_store import get_database_dsn_from_env
+
+    missing_required: list[str] = []
+    try:
+        get_session_secret_from_env()
+    except AuthError:
+        missing_required.append("NEXAQUERY_SESSION_SECRET")
+
+    ok_dsn, _ = validate_neon_postgres_dsn(get_database_dsn_from_env())
+    if not ok_dsn:
+        missing_required.append("NEXAQUERY_DATABASE_URL")
+
+    auth_cfg = get_native_auth_config(secrets_mapping)
+    for k in REQUIRED_NATIVE_AUTH_KEYS:
+        val = auth_cfg.get(k, "")
+        if not val or "REPLACE_WITH" in val or "YOUR_" in val:
+            missing_required.append(f"[auth].{k}")
+
+    missing_cloudflare: list[str] = []
+    try:
+        from answer_generator import get_cloud_llm_config
+
+        cloud_cfg = get_cloud_llm_config()
+        if not cloud_cfg.get("configured"):
+            missing_cloudflare.extend(cloud_cfg.get("missing_keys") or [])
+    except Exception:
+        missing_cloudflare.extend(["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"])
+
+    return {
+        "missing_required": missing_required,
+        "missing_cloudflare_ai": missing_cloudflare,
+    }
+
+
 def validate_streamlit_cloud_config(secrets_mapping: Optional[Mapping[str, Any]] = None) -> Tuple[bool, str]:
     """
     Fail-closed validation for Streamlit Community Cloud deployment profile.

@@ -52,6 +52,7 @@ from service_interfaces import resolve_profile_registry  # noqa: E402
 from cloud_profile import (  # noqa: E402
     apply_streamlit_secrets_to_env,
     is_streamlit_cloud_profile,
+    list_missing_cloud_secret_names,
     resolve_native_streamlit_user_role,
     validate_streamlit_cloud_config,
 )
@@ -199,14 +200,16 @@ def header():
         layout="centered",
     )
 
-    col1, col2 = st.columns([1, 5])
+    col1, col2 = st.columns([1, 6])
     with col1:
         st.markdown("### NexaQuery")
     with col2:
-        st.markdown("# NexaQuery — Hybrid Document & Guarded SQL Assistant")
+        st.markdown(
+            "# NexaQuery: A Reliable AI-Powered Enterprise Chatbot for Hybrid Document Retrieval and Secure Database Querying."
+        )
 
     st.write(
-        "#### Enterprise Knowledge Base · AthenaGuard Read-Only SQL · NexaQuery Verify"
+        "#### Enterprise Document Knowledge Base · AthenaGuard Read-Only SQL · NexaQuery Verify"
     )
     try:
         mode = get_execution_mode()
@@ -219,24 +222,33 @@ def header():
         runtime_ai = inspect_local_llm_runtime(probe_localhost=False)
         cloud_ai = get_cloud_llm_config()
         model_lbl = runtime_ai.get("model") or "qwen3.5:0.8b"
-        if is_streamlit_cloud_profile() and not cloud_ai.get("configured"):
+        if cloud_ai.get("configured") and (
+            is_streamlit_cloud_profile()
+            or cloud_ai.get("provider") == "cloudflare_workers_ai"
+            or runtime_ai.get("configured_provider") in ("cloudflare_workers_ai", "cloud_openai_compatible")
+        ):
+            prov_title = (
+                "Cloudflare Workers AI Free Tier"
+                if cloud_ai.get("is_cloudflare")
+                else "Cloud HTTPS LLM"
+            )
+            provider_note = f"Active Model Provider: **{prov_title}** (`{cloud_ai.get('model')}`, never Bedrock)"
+        elif is_streamlit_cloud_profile():
+            miss_cf = ", ".join(cloud_ai.get("missing_keys") or []) or "CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN"
             provider_note = (
-                "Active Model Provider: **Extractive Grounding Only** "
-                "(Cloud LLM not configured; loopback Ollama unreachable on Streamlit Cloud)"
+                f"Active Model Provider: **Cloud AI Not Configured** (missing `{miss_cf}` — "
+                "using grounded extractive mode only; loopback Ollama unreachable on Streamlit Cloud)"
             )
         elif runtime_ai.get("configured_provider") == "ollama":
-            provider_note = f"Active Model Provider: Local Ollama (`{model_lbl}`)"
-        elif cloud_ai.get("configured"):
-            provider_note = f"Active Model Provider: Cloud HTTPS Endpoint (`{cloud_ai.get('model')}`)"
+            provider_note = f"Active Model Provider: Local Ollama (`{model_lbl}`, not Bedrock)"
         else:
             provider_note = (
-                f"Active Model Provider: Local Ollama (`{model_lbl}` auto-connect) / "
-                "Extractive Fallback"
+                f"Active Model Provider: Local Ollama (`{model_lbl}` auto-connect) / Extractive Fallback"
             )
         st.info(
             f"**{banner}**  \n"
-            f"{provider_note} | Retrieval: `Local Lexical + Workspace BM25` | "
-            f"SQL Backend: `Local SQLite + AthenaGuard`"
+            f"{provider_note} | Document Retrieval: `Built-in EC2 Sample KB + Workspace BM25` | "
+            f"SQL Backend: `AthenaGuard Read-Only SQLite/PostgreSQL`"
         )
     else:
         aws_stat = inspect_aws_runtime_status()
@@ -249,7 +261,7 @@ def header():
             warn_fn = getattr(st, "warning", st.info)
             warn_fn(f"AWS **NOT CONFIGURED**: {aws_stat['reason']}")
     st.caption(
-        "Static snapshot dataset (Linux On-Demand/Reserved EC2 pricing & EC2 User Guide; "
+        "Built-in Sample Dataset: AWS EC2 User Guide & Static snapshot dataset (Linux On-Demand/Reserved EC2 pricing; "
         "dataset license/capture date: UNKNOWN). Zero Spot prices (0.0) are unpopulated/unverified, not free. "
         "Upload custom documents in Knowledge Base or connect SQLite/PostgreSQL in Databases."
     )
@@ -820,7 +832,9 @@ def show_message():
                     prov_bits.append(f"Tokens: `{ai_prov.get('eval_count')}`")
                 if ai_prov.get("latency_ms") is not None:
                     prov_bits.append(f"Latency: `{ai_prov.get('latency_ms')}ms`")
-                if ai_prov.get("verification_rejected"):
+                if ai_prov.get("quota_exhausted"):
+                    prov_bits.append("Quota Status: `FREE_DAILY_QUOTA_EXCEEDED`")
+                elif ai_prov.get("verification_rejected"):
                     prov_bits.append("Verification Gate: `REJECTED -> extractive fallback`")
                 elif ai_prov.get("fallback_used"):
                     fb_msg = ai_prov.get("fallback_reason") or f"fallback from `{cfg_p}`"
@@ -970,7 +984,12 @@ def _enforce_streamlit_cloud_oidc() -> bool:
     """
     ok_cfg, cfg_msg = validate_streamlit_cloud_config()
     if not ok_cfg:
-        st.error(f"Streamlit Cloud setup required (failing closed): {cfg_msg}")
+        missing_info = list_missing_cloud_secret_names()
+        req_miss = ", ".join(missing_info.get("missing_required") or [])
+        cf_miss = ", ".join(missing_info.get("missing_cloudflare_ai") or [])
+        diag_line = f" Missing required secret names: `{req_miss}`." if req_miss else ""
+        cf_line = f" Missing optional Cloudflare AI secret names: `{cf_miss}`." if cf_miss else ""
+        st.error(f"Streamlit Cloud setup required (failing closed): {cfg_msg}{diag_line}{cf_line}")
         return False
 
     try:
@@ -1742,10 +1761,11 @@ def _render_settings_health_tab(store: WorkspaceStore, user_id: str) -> None:
     cloud_status = get_cloud_llm_config()
     installed_models = llm_status.get("installed_models") or []
 
-    prov_options = ["", "auto", "ollama", "cloud_openai_compatible", "extractive"]
+    prov_options = ["", "auto", "cloudflare_workers_ai", "ollama", "cloud_openai_compatible", "extractive"]
     prov_labels = {
-        "": "Runtime Default (Auto Ollama for chat / env default)",
-        "auto": "Auto (Ollama locally if running, else Cloud LLM / extractive)",
+        "": "Runtime Default (Cloudflare Workers AI in cloud / Ollama locally)",
+        "auto": "Auto (Ollama locally if running, else Cloudflare Workers AI / extractive)",
+        "cloudflare_workers_ai": "Cloudflare Workers AI Free Tier (@cf/meta/llama-3.2-3b-instruct)",
         "ollama": "Local Ollama LLM (all routes)",
         "cloud_openai_compatible": "Cloud OpenAI-Compatible HTTPS Endpoint",
         "extractive": "Extractive Only (zero LLM; sample docs/SQL only)",
@@ -1792,7 +1812,7 @@ def _render_settings_health_tab(store: WorkspaceStore, user_id: str) -> None:
         f"**Profile:** `{get_operating_profile()}` | "
         f"**Local Ollama:** `{'REACHABLE' if llm_status.get('ollama_api_reachable') else 'UNREACHABLE'}` "
         f"(`{llm_status.get('endpoint')}`) | **Configured Provider:** `{llm_status.get('configured_provider')}` | "
-        f"**Cloud LLM:** `{cloud_status.get('note')}`"
+        f"**Cloud AI ({cloud_status.get('provider')}):** `{cloud_status.get('note')}`"
     )
     _render_profile_adapters_and_review_panel()
     _render_data_sources_panel()

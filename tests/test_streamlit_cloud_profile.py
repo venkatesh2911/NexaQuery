@@ -99,10 +99,11 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         self.assertFalse(validate_neon_postgres_dsn("postgresql://u:p@ep-real-123.neon.tech/db")[0])
         self.assertFalse(validate_neon_postgres_dsn("postgresql://u:p@ep-real-123.neon.tech/db?sslmode=disable")[0])
 
-        # secrets.toml.example contains placeholders only
+        # secrets.toml.example contains placeholders only (with real public callback URL)
         ex_text = (ROOT / ".streamlit" / "secrets.toml.example").read_text(encoding="utf-8")
         self.assertIn("REPLACE_WITH", ex_text)
-        self.assertIn("YOUR_APP.streamlit.app/oauth2callback", ex_text)
+        self.assertIn("nexaquery-heitkpggbushmk9ezpypq4.streamlit.app/oauth2callback", ex_text)
+        self.assertIn("@cf/meta/llama-3.2-3b-instruct", ex_text)
 
     def test_03_apptest_missing_cloud_config_and_unreachable_neon_fail_closed(self) -> None:
         os.environ["NEXAQUERY_DEPLOYMENT_PROFILE"] = "streamlit_cloud"
@@ -360,10 +361,126 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
             at.run(timeout=20)
             self.assertFalse(at.exception)
-            self.assertTrue(any("failing closed" in e.value.lower() for e in at.error))
+            err_txt = " ".join(e.value for e in at.error)
+            self.assertIn("failing closed", err_txt.lower())
+            self.assertIn("NEXAQUERY_SESSION_SECRET", err_txt)
+            self.assertIn("NEXAQUERY_DATABASE_URL", err_txt)
+            self.assertIn("[auth].redirect_uri", err_txt)
             md_txt = " ".join(m.value for m in at.markdown)
-            self.assertIn("NexaQuery — Hybrid Document & Guarded SQL Assistant", md_txt)
+            self.assertIn(
+                "NexaQuery: A Reliable AI-Powered Enterprise Chatbot for Hybrid Document Retrieval and Secure Database Querying.",
+                md_txt,
+            )
             self.assertEqual(len(at.text_input), 0)
+
+    def test_08_cloudflare_workers_ai_provider_grounded_hybrid_and_quota_handling(self) -> None:
+        import io
+        import json
+        import urllib.error
+        import answer_generator as ag
+        from cloud_profile import list_missing_cloud_secret_names
+
+        cf_env = {
+            "CLOUDFLARE_ACCOUNT_ID": "cf-acc-001",
+            "CLOUDFLARE_API_TOKEN": "cf-dummy-secret-token-xyz",
+            "NEXAQUERY_CLOUD_LLM_PROVIDER": "cloudflare_workers_ai",
+            "NEXAQUERY_CLOUD_LLM_MODEL": "@cf/meta/llama-3.2-3b-instruct",
+            "NEXAQUERY_CLOUD_LLM_ENDPOINT": "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1",
+        }
+        with patch.dict(os.environ, cf_env):
+            cfg = ag.get_cloud_llm_config()
+            self.assertTrue(cfg["configured"])
+            self.assertEqual(cfg["provider"], "cloudflare_workers_ai")
+            self.assertEqual(cfg["model"], "@cf/meta/llama-3.2-3b-instruct")
+            self.assertEqual(cfg["endpoint_host"], "api.cloudflare.com")
+            self.assertEqual(cfg["missing_keys"], [])
+            # Verify token never appears in config output
+            self.assertNotIn("cf-dummy-secret-token-xyz", json.dumps(cfg))
+
+            # 1. Transient HTTP 503 retry succeeds once, preserves multi-turn + metadata
+            calls = {"n": 0}
+
+            class _Resp:
+                def __init__(self, payload: dict) -> None:
+                    self._raw = json.dumps(payload).encode("utf-8")
+
+                def read(self) -> bytes:
+                    return self._raw
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            def _fake_urlopen_retry(req, timeout=30):
+                calls["n"] += 1
+                self.assertIn("/client/v4/accounts/cf-acc-001/ai/v1/chat/completions", req.full_url)
+                if calls["n"] == 1:
+                    raise urllib.error.HTTPError(
+                        req.full_url, 503, "Service Unavailable", hdrs=None, fp=io.BytesIO(b"upstream busy")
+                    )
+                return _Resp(
+                    {
+                        "model": "@cf/meta/llama-3.2-3b-instruct",
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": "Security groups act as virtual firewalls for EC2 instances [local-doc-1], and t3.micro is priced hourly [local-sql-1]."
+                                }
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 30, "completion_tokens": 18},
+                    }
+                )
+
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen_retry), patch("time.sleep"):
+                chat_res = ag.generate_general_chat_answer(
+                    query="Explain Python decorators briefly.",
+                    conversation_history=[{"role": "user", "content": "Hi"}],
+                    provider_override="cloudflare_workers_ai",
+                )
+                self.assertTrue(chat_res["ai_provider"]["real_model_executed"])
+                self.assertEqual(chat_res["ai_provider"]["provider_invoked"], "cloudflare_workers_ai")
+                self.assertEqual(chat_res["ai_provider"]["model"], "@cf/meta/llama-3.2-3b-instruct")
+                self.assertEqual(calls["n"], 2)
+
+                # Hybrid DOC + DB grounded pipeline using Cloudflare provider
+                hybrid_res = process_local_query(
+                    "What is the hourly price of t3.micro and how do EC2 security groups work?",
+                    provider_override="cloudflare_workers_ai",
+                )
+                self.assertEqual(hybrid_res["route"]["route"], "HYBRID")
+                self.assertTrue(hybrid_res["ai_provider"]["real_model_executed"])
+                self.assertEqual(hybrid_res["ai_provider"]["provider_invoked"], "cloudflare_workers_ai")
+                self.assertNotIn("bedrock", str(hybrid_res["ai_provider"]["active_provider"]).lower())
+
+            # 2. HTTP 429 quota exhaustion (10,000 neurons/day) must NOT retry and must show exact message
+            quota_calls = {"n": 0}
+
+            def _fake_quota_429(req, timeout=30):
+                quota_calls["n"] += 1
+                err_payload = b'{"errors":[{"code":3036,"message":"AiError: daily free allocation of 10,000 neurons used up"}]}'
+                raise urllib.error.HTTPError(
+                    req.full_url, 429, "Too Many Requests", hdrs=None, fp=io.BytesIO(err_payload)
+                )
+
+            with patch("urllib.request.urlopen", side_effect=_fake_quota_429):
+                q_res = process_local_query(
+                    "How do EC2 security groups work?",
+                    provider_override="cloudflare_workers_ai",
+                )
+                self.assertEqual(quota_calls["n"], 1)
+                self.assertEqual(q_res["answer"], ag.CLOUD_QUOTA_EXCEEDED_MESSAGE)
+                self.assertFalse(q_res["ai_provider"]["real_model_executed"])
+                self.assertTrue(q_res["ai_provider"]["quota_exhausted"])
+
+        # 3. Missing credentials produce exact secret name list without exposing secrets
+        with patch.dict(os.environ, {}, clear=True):
+            miss = list_missing_cloud_secret_names({})
+            self.assertIn("NEXAQUERY_SESSION_SECRET", miss["missing_required"])
+            self.assertIn("NEXAQUERY_DATABASE_URL", miss["missing_required"])
+            self.assertIn("[auth].redirect_uri", miss["missing_required"])
 
 
 if __name__ == "__main__":

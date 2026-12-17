@@ -67,9 +67,23 @@ from nli_verifier import (
 
 DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "qwen3.5:0.8b"
+DEFAULT_CLOUDFLARE_MODEL = "@cf/meta/llama-3.2-3b-instruct"
+CLOUD_QUOTA_EXCEEDED_MESSAGE = (
+    "Cloud AI daily free quota reached. Retry after the daily reset or use the "
+    "separately labelled local compatibility profile."
+)
 DEFAULT_LLM_TIMEOUT_SECONDS = 45.0
+MAX_CLOUD_CONTEXT_CHARS = 12000
+MAX_CLOUD_OUTPUT_TOKENS = 384
 SUPPORTED_LOCAL_PROVIDERS: frozenset[str] = frozenset(
-    {"extractive", "ollama", "auto", "cloud_openai_compatible", "llama_cpp"}
+    {
+        "extractive",
+        "ollama",
+        "auto",
+        "cloud_openai_compatible",
+        "cloudflare_workers_ai",
+        "llama_cpp",
+    }
 )
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -154,29 +168,125 @@ def list_installed_ollama_models(
     return [str(m.get("name")) for m in models if isinstance(m, dict) and m.get("name")]
 
 
-def get_cloud_llm_config() -> Dict[str, Any]:
-    """Inspect optional cloud OpenAI-compatible provider config without exposing API keys."""
-    endpoint = os.environ.get("NEXAQUERY_CLOUD_LLM_ENDPOINT", "").strip().rstrip("/")
-    api_key = os.environ.get("NEXAQUERY_CLOUD_LLM_API_KEY", "").strip()
-    model = os.environ.get("NEXAQUERY_CLOUD_LLM_MODEL", "").strip()
-    parsed = urllib.parse.urlparse(endpoint) if endpoint else None
+def _resolve_cloud_llm_settings(
+    endpoint_override: Optional[str] = None,
+    api_key_override: Optional[str] = None,
+    model_override: Optional[str] = None,
+    provider_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Resolve Cloudflare Workers AI / OpenAI-compatible HTTPS settings without logging
+    or exposing API tokens or account IDs.
+    """
+    raw_provider = (
+        provider_override
+        if provider_override is not None
+        else os.environ.get("NEXAQUERY_CLOUD_LLM_PROVIDER", "")
+    ).strip().lower()
+    cf_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+
+    raw_endpoint = (
+        endpoint_override
+        if endpoint_override is not None
+        else os.environ.get("NEXAQUERY_CLOUD_LLM_ENDPOINT", "")
+    ).strip().rstrip("/")
+    if "{ACCOUNT_ID}" in raw_endpoint and cf_account:
+        raw_endpoint = raw_endpoint.replace("{ACCOUNT_ID}", cf_account)
+    if not raw_endpoint and cf_account and (raw_provider == "cloudflare_workers_ai" or cf_token):
+        raw_endpoint = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
+
+    raw_key = (
+        api_key_override
+        if api_key_override is not None
+        else os.environ.get("NEXAQUERY_CLOUD_LLM_API_KEY", "")
+    ).strip() or cf_token
+    if "REPLACE_WITH" in raw_key:
+        raw_key = ""
+
+    raw_model = (
+        model_override
+        if model_override is not None
+        else os.environ.get("NEXAQUERY_CLOUD_LLM_MODEL", "")
+    ).strip()
+    is_cf = bool(
+        raw_provider == "cloudflare_workers_ai"
+        or "api.cloudflare.com" in raw_endpoint.lower()
+        or (cf_account and cf_token)
+    )
+    if not raw_model and is_cf:
+        raw_model = DEFAULT_CLOUDFLARE_MODEL
+    if "YOUR_" in raw_model or "YOUR_" in raw_endpoint:
+        if "YOUR_" in raw_endpoint:
+            raw_endpoint = ""
+        if "YOUR_" in raw_model:
+            raw_model = ""
+
+    parsed = urllib.parse.urlparse(raw_endpoint) if raw_endpoint else None
+    has_unresolved_template = "{ACCOUNT_ID}" in raw_endpoint
     valid_url = bool(
         parsed
+        and not has_unresolved_template
         and (
             parsed.scheme == "https"
             or (parsed.scheme == "http" and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS)
         )
         and parsed.hostname
     )
+    provider_label = "cloudflare_workers_ai" if is_cf else "cloud_openai_compatible"
+    missing_keys: List[str] = []
+    if is_cf:
+        if not cf_account and not valid_url:
+            missing_keys.append("CLOUDFLARE_ACCOUNT_ID")
+        if not raw_key:
+            missing_keys.append("CLOUDFLARE_API_TOKEN")
+        if not raw_model:
+            missing_keys.append("NEXAQUERY_CLOUD_LLM_MODEL")
+        if not valid_url:
+            missing_keys.append("NEXAQUERY_CLOUD_LLM_ENDPOINT")
+    else:
+        if not valid_url:
+            missing_keys.append("NEXAQUERY_CLOUD_LLM_ENDPOINT")
+        if not raw_key:
+            missing_keys.append("NEXAQUERY_CLOUD_LLM_API_KEY")
+        if not raw_model:
+            missing_keys.append("NEXAQUERY_CLOUD_LLM_MODEL")
+
     return {
-        "configured": bool(valid_url and api_key and model),
+        "provider": provider_label,
+        "is_cloudflare": is_cf,
+        "endpoint": raw_endpoint,
+        "api_key": raw_key,
+        "model": raw_model,
+        "valid_url": valid_url,
+        "configured": bool(valid_url and raw_key and raw_model),
         "endpoint_host": parsed.hostname if parsed and parsed.hostname else "",
-        "model": model or "",
-        "note": (
-            "Configured for HTTPS OpenAI-compatible inference."
-            if (valid_url and api_key and model)
-            else "No remote cloud LLM configured (localhost Ollama is unreachable from Streamlit Community Cloud)."
-        ),
+        "missing_keys": missing_keys,
+    }
+
+
+def get_cloud_llm_config() -> Dict[str, Any]:
+    """Inspect optional Cloudflare / OpenAI-compatible cloud provider config safely (never returns keys)."""
+    cfg = _resolve_cloud_llm_settings()
+    if cfg["configured"]:
+        note = (
+            f"Configured for Cloudflare Workers AI free tier ({cfg['model']})."
+            if cfg["is_cloudflare"]
+            else f"Configured for HTTPS OpenAI-compatible inference ({cfg['endpoint_host']})."
+        )
+    else:
+        missing = ", ".join(cfg["missing_keys"]) or "CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN"
+        note = (
+            f"Cloud AI not configured (missing: {missing}; loopback Ollama unreachable on Streamlit Cloud)."
+        )
+    return {
+        "provider": cfg["provider"],
+        "is_cloudflare": cfg["is_cloudflare"],
+        "configured": cfg["configured"],
+        "endpoint_host": cfg["endpoint_host"],
+        "model": cfg["model"],
+        "missing_keys": list(cfg["missing_keys"]),
+        "note": note,
     }
 
 
@@ -554,10 +664,49 @@ class OllamaLocalProvider(LocalLLMProvider):
         )
 
 
+def _bound_cloud_messages(messages: List[Dict[str, str]], max_chars: int = MAX_CLOUD_CONTEXT_CHARS) -> List[Dict[str, str]]:
+    """Enforce input context bounds cleanly while preserving system instruction and latest user query."""
+    bounded: List[Dict[str, str]] = []
+    remaining = max(1000, int(max_chars))
+    for msg in messages:
+        role = str(msg.get("role") or "user").strip().lower()
+        if role not in ("system", "user", "assistant"):
+            role = "user"
+        content = str(msg.get("content") or "").strip()
+        if not content or remaining <= 0:
+            continue
+        clipped = content[:remaining]
+        bounded.append({"role": role, "content": clipped})
+        remaining -= len(clipped)
+    return bounded
+
+
+def _is_cloudflare_quota_error(http_status: Optional[int], body_text: str) -> bool:
+    """Detect Cloudflare Workers AI free-tier 10,000 neurons/day exhaustion or rate-limit."""
+    low = (body_text or "").lower()
+    if any(
+        tok in low
+        for tok in (
+            "daily free allocation",
+            "10,000 neurons",
+            "neurons",
+            "quota",
+            '"code":3036',
+            '"code": 3036',
+            '"code":4006',
+            '"code": 4006',
+            "aierror",
+        )
+    ):
+        return True
+    return http_status == 429
+
+
 class CloudOpenAICompatibleProvider(LocalLLMProvider):
     """
-    Cloud-compatible OpenAI-style /chat/completions provider for non-local deployments
-    (e.g., Streamlit Community Cloud via Secrets `[llm]`). Requires explicit HTTPS config.
+    Cloud-compatible OpenAI-style /chat/completions provider supporting Cloudflare Workers AI
+    Free tier (`@cf/meta/llama-3.2-3b-instruct`, 10,000 neurons/day) and custom HTTPS endpoints.
+    Never upgrades plans, stops on 429/quota exhaustion, and never leaks credentials.
     """
 
     def __init__(
@@ -565,36 +714,40 @@ class CloudOpenAICompatibleProvider(LocalLLMProvider):
         endpoint: Optional[str] = None,
         api_key: Optional[str] = None,
         model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
         timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS,
+        max_tokens: int = MAX_CLOUD_OUTPUT_TOKENS,
+        max_retries: int = 1,
     ) -> None:
-        self.provider_name = "cloud_openai_compatible"
-        self.endpoint = (
-            (endpoint if endpoint is not None else os.environ.get("NEXAQUERY_CLOUD_LLM_ENDPOINT", ""))
-            .strip()
-            .rstrip("/")
+        resolved = _resolve_cloud_llm_settings(
+            endpoint_override=endpoint,
+            api_key_override=api_key,
+            model_override=model_name,
+            provider_override=provider_name,
         )
-        self.api_key = (
-            (api_key if api_key is not None else os.environ.get("NEXAQUERY_CLOUD_LLM_API_KEY", ""))
-            .strip()
-        )
-        self.model_name = (
-            (model_name if model_name is not None else os.environ.get("NEXAQUERY_CLOUD_LLM_MODEL", ""))
-            .strip()
-        ) or None
-        self.timeout_seconds = max(1.0, min(float(timeout_seconds), 120.0))
+        self.provider_name = resolved["provider"]
+        self.is_cloudflare = resolved["is_cloudflare"]
+        self.endpoint = resolved["endpoint"]
+        self.api_key = resolved["api_key"]
+        self.model_name = resolved["model"] or None
+        self.missing_keys = list(resolved["missing_keys"])
+        self.timeout_seconds = max(1.0, min(float(timeout_seconds), 60.0))
+        self.max_tokens = max(32, min(int(max_tokens), MAX_CLOUD_OUTPUT_TOKENS))
+        self.max_retries = max(0, min(int(max_retries), 2))
+        self.supports_structured_output = False
 
     def is_available(self) -> Tuple[bool, str]:
         if not self.endpoint or not self.api_key or not self.model_name:
+            missing_lbl = ", ".join(self.missing_keys) or "endpoint/token/model"
             return (
                 False,
-                "Cloud LLM endpoint/API key/model is not configured (set NEXAQUERY_CLOUD_LLM_ENDPOINT, "
-                "NEXAQUERY_CLOUD_LLM_API_KEY, and NEXAQUERY_CLOUD_LLM_MODEL).",
+                f"Cloud LLM credentials are missing ({missing_lbl}). Configure them in Streamlit Secrets.",
             )
         parsed = urllib.parse.urlparse(self.endpoint)
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" and host not in _LOOPBACK_HOSTS:
             return False, "Cloud LLM endpoint must use HTTPS for non-loopback hosts."
-        return True, f"Cloud LLM configured ({host})."
+        return True, f"{self.provider_name} configured ({host})."
 
     def generate(
         self,
@@ -602,13 +755,16 @@ class CloudOpenAICompatibleProvider(LocalLLMProvider):
         timeout_seconds: Optional[float] = None,
         response_format: Optional[Dict[str, Any]] = None,
     ) -> GenerationResult:
-        return self.generate_chat([{"role": "user", "content": prompt}], timeout_seconds=timeout_seconds)
+        return self.generate_chat(
+            [{"role": "user", "content": prompt}],
+            timeout_seconds=timeout_seconds,
+        )
 
     def generate_chat(
         self,
         messages: List[Dict[str, str]],
         timeout_seconds: Optional[float] = None,
-        temperature: float = 0.3,
+        temperature: float = 0.2,
     ) -> GenerationResult:
         ok, reason = self.is_available()
         if not ok:
@@ -620,41 +776,108 @@ class CloudOpenAICompatibleProvider(LocalLLMProvider):
                 error_message=reason,
             )
         effective_timeout = (
-            max(1.0, min(float(timeout_seconds), 120.0))
+            max(1.0, min(float(timeout_seconds), 60.0))
             if timeout_seconds is not None
             else self.timeout_seconds
         )
-        url = self.endpoint if self.endpoint.endswith("/chat/completions") else f"{self.endpoint}/chat/completions"
+        url = (
+            self.endpoint
+            if self.endpoint.endswith("/chat/completions")
+            else f"{self.endpoint}/chat/completions"
+        )
+        bounded_msgs = _bound_cloud_messages(messages)
         body = json.dumps(
             {
                 "model": self.model_name,
-                "messages": messages,
+                "messages": bounded_msgs,
                 "temperature": float(temperature),
-                "max_tokens": 512,
+                "max_tokens": self.max_tokens,
             }
         ).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
-        )
+
         t0 = time.monotonic()
-        try:
-            with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw)
-        except Exception as exc:  # noqa: BLE001
-            return GenerationResult(
+        data: Optional[Dict[str, Any]] = None
+        last_err: Optional[GenerationResult] = None
+        for attempt in range(self.max_retries + 1):
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                    "User-Agent": "NexaQuery-Cloud/1.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                data = json.loads(raw)
+                break
+            except urllib.error.HTTPError as exc:
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")
+                except Exception:
+                    pass
+                lat = round((time.monotonic() - t0) * 1000.0, 2)
+                if _is_cloudflare_quota_error(exc.code, err_body):
+                    return GenerationResult(
+                        success=False,
+                        provider_name=self.provider_name,
+                        model_name=self.model_name,
+                        error_code="CLOUD_QUOTA_EXCEEDED",
+                        error_message=CLOUD_QUOTA_EXCEEDED_MESSAGE,
+                        latency_ms=lat,
+                    )
+                if exc.code in (401, 403, 400, 404):
+                    return GenerationResult(
+                        success=False,
+                        provider_name=self.provider_name,
+                        model_name=self.model_name,
+                        error_code=f"CLOUD_HTTP_{exc.code}",
+                        error_message=f"Cloud AI authentication/configuration error (HTTP {exc.code}). Check credentials and model ID.",
+                        latency_ms=lat,
+                    )
+                last_err = GenerationResult(
+                    success=False,
+                    provider_name=self.provider_name,
+                    model_name=self.model_name,
+                    error_code=f"CLOUD_HTTP_{exc.code}",
+                    error_message=f"Cloud LLM request failed (HTTP {exc.code}).",
+                    latency_ms=lat,
+                )
+                if exc.code >= 500 and attempt < self.max_retries:
+                    time.sleep(0.35)
+                    continue
+                return last_err
+            except Exception as exc:  # noqa: BLE001
+                lat = round((time.monotonic() - t0) * 1000.0, 2)
+                is_timeout = isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in str(exc).lower()
+                last_err = GenerationResult(
+                    success=False,
+                    provider_name=self.provider_name,
+                    model_name=self.model_name,
+                    error_code="CLOUD_TIMEOUT" if is_timeout else "CLOUD_MODEL_ERROR",
+                    error_message=(
+                        f"Cloud LLM request timed out after {effective_timeout:.0f}s."
+                        if is_timeout
+                        else f"Cloud LLM request failed ({type(exc).__name__})."
+                    ),
+                    latency_ms=lat,
+                )
+                if attempt < self.max_retries:
+                    time.sleep(0.35)
+                    continue
+                return last_err
+
+        if data is None:
+            return last_err or GenerationResult(
                 success=False,
                 provider_name=self.provider_name,
                 model_name=self.model_name,
                 error_code="CLOUD_MODEL_ERROR",
-                error_message=f"Cloud LLM request failed ({type(exc).__name__}).",
-                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
+                error_message="Cloud LLM did not return a valid response.",
             )
         latency_ms = round((time.monotonic() - t0) * 1000.0, 2)
         choices = data.get("choices") if isinstance(data, dict) else None
@@ -854,14 +1077,27 @@ def resolve_local_llm_provider(
     Resolve configured local LLM provider. Defaults cleanly to ExtractiveFallbackProvider
     with zero network calls unless ollama (or auto with available ollama) is requested.
     """
-    requested = (
-        (provider_override or os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "extractive"))
-        .strip()
-        .lower()
-        or "extractive"
-    )
+    cloud_env_prov = os.environ.get("NEXAQUERY_CLOUD_LLM_PROVIDER", "").strip().lower()
+    raw_local_prov = os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "").strip().lower()
+    if provider_override:
+        requested = provider_override.strip().lower()
+    elif raw_local_prov and raw_local_prov != "extractive":
+        requested = raw_local_prov
+    elif cloud_env_prov in ("cloudflare_workers_ai", "cloud_openai_compatible"):
+        requested = cloud_env_prov
+    else:
+        requested = raw_local_prov or "extractive"
+
     if requested == "extractive":
         return ExtractiveFallbackProvider(), None
+    if requested in ("cloudflare_workers_ai", "cloud_openai_compatible"):
+        timeout_sec = _get_configured_timeout_seconds()
+        c_prov = CloudOpenAICompatibleProvider(
+            model_name=model_override,
+            provider_name=requested,
+            timeout_seconds=timeout_sec,
+        )
+        return c_prov, None
     if requested == "llama_cpp":
         timeout_sec = _get_configured_timeout_seconds()
         try:
@@ -886,6 +1122,13 @@ def resolve_local_llm_provider(
             if requested == "auto":
                 ok, reason = prov.is_available()
                 if not ok:
+                    c_prov = CloudOpenAICompatibleProvider(
+                        model_name=model_override,
+                        timeout_seconds=timeout_sec,
+                    )
+                    c_ok, _ = c_prov.is_available()
+                    if c_ok:
+                        return c_prov, None
                     return ExtractiveFallbackProvider(), reason
             return prov, None
         except LocalProviderConfigError as exc:
@@ -1460,6 +1703,39 @@ def generate_grounded_local_answer(
         else active_provider.generate(prompt)
     )
     if not gen_res.success or not gen_res.text.strip():
+        if gen_res.error_code == "CLOUD_QUOTA_EXCEEDED":
+            return {
+                "answer": CLOUD_QUOTA_EXCEEDED_MESSAGE,
+                "answer_mode": "cloud_quota_exceeded",
+                "grounded": extractive_grounded,
+                "references_verified": False,
+                "invalid_refs": [],
+                "verification": {
+                    **extractive_ver,
+                    "verdict": "CLOUD_QUOTA_EXCEEDED",
+                },
+                "ai_provider": {
+                    "active_provider": "unavailable",
+                    "configured_provider": active_provider.provider_name,
+                    "provider_invoked": active_provider.provider_name,
+                    "model": gen_res.model_name or active_provider.model_name,
+                    "inference_executed": False,
+                    "llm_answer_accepted": False,
+                    "final_answer_source": "cloud_quota_exceeded",
+                    "real_model_executed": False,
+                    "quota_exhausted": True,
+                    "verification_passed": False,
+                    "fallback_used": False,
+                    "fallback_reason": CLOUD_QUOTA_EXCEEDED_MESSAGE,
+                    "verification_rejected": False,
+                    "rejection_reasons": [],
+                    "eval_count": gen_res.eval_count,
+                    "prompt_eval_count": gen_res.prompt_eval_count,
+                    "done": False,
+                    "latency_ms": gen_res.latency_ms,
+                    "cloud_provider": get_cloud_llm_config().get("note"),
+                },
+            }
         return _extractive_result(
             answer_mode="extractive_fallback_provider_unavailable",
             fallback_used=True,
@@ -1543,16 +1819,22 @@ def resolve_chat_llm_provider(
     Resolve an interactive conversational LLM provider for GENERAL_CHAT.
     Never returns ExtractiveFallbackProvider as a substitute for a conversational model.
     """
-    requested = (
-        (provider_override or os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "") or "auto")
-        .strip()
-        .lower()
-    )
+    raw_local_prov = os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "").strip().lower()
+    cloud_env_prov = os.environ.get("NEXAQUERY_CLOUD_LLM_PROVIDER", "").strip().lower()
+    if provider_override:
+        requested = provider_override.strip().lower()
+    elif raw_local_prov:
+        requested = raw_local_prov
+    elif cloud_env_prov in ("cloudflare_workers_ai", "cloud_openai_compatible"):
+        requested = cloud_env_prov
+    else:
+        requested = "auto"
+
     if requested == "extractive":
         return (
             None,
             "Extractive-only mode is selected in settings. Switch Answer Generation Mode to "
-            "`auto` or `ollama` (with a running local model) to enable general AI chat.",
+            "`auto`, `cloudflare_workers_ai`, or `ollama` (with a running model) to enable AI chat.",
         )
 
     model_name = (
@@ -1563,8 +1845,12 @@ def resolve_chat_llm_provider(
     endpoint = os.environ.get("NEXAQUERY_LOCAL_LLM_ENDPOINT", DEFAULT_OLLAMA_ENDPOINT).strip() or DEFAULT_OLLAMA_ENDPOINT
     timeout_sec = _get_configured_timeout_seconds()
 
-    if requested == "cloud_openai_compatible":
-        c_prov = CloudOpenAICompatibleProvider(model_name=model_override, timeout_seconds=timeout_sec)
+    if requested in ("cloudflare_workers_ai", "cloud_openai_compatible"):
+        c_prov = CloudOpenAICompatibleProvider(
+            model_name=model_override,
+            provider_name=requested,
+            timeout_seconds=timeout_sec,
+        )
         ok, reason = c_prov.is_available()
         return (c_prov, None) if ok else (None, reason)
 
@@ -1576,13 +1862,6 @@ def resolve_chat_llm_provider(
         except LocalProviderConfigError as exc:
             return None, str(exc)
 
-    if requested == "llama_cpp":
-        timeout_sec = _get_configured_timeout_seconds()
-        try:
-            l_prov = LlamaCppLocalProvider(timeout_seconds=timeout_sec)
-            return l_prov, None
-        except LocalProviderConfigError as exc:
-            return ExtractiveFallbackProvider(), str(exc)
     if requested in {"ollama", "auto"}:
         try:
             o_prov = OllamaLocalProvider(
@@ -1681,6 +1960,32 @@ def generate_general_chat_answer(
 
     gen_res = active_provider.generate_chat(messages, temperature=temperature)
     if not gen_res.success or not gen_res.text.strip():
+        if gen_res.error_code == "CLOUD_QUOTA_EXCEEDED":
+            return {
+                "answer": CLOUD_QUOTA_EXCEEDED_MESSAGE,
+                "answer_mode": "cloud_quota_exceeded",
+                "ai_provider": {
+                    "active_provider": "unavailable",
+                    "configured_provider": active_provider.provider_name,
+                    "provider_invoked": active_provider.provider_name,
+                    "model": gen_res.model_name or active_provider.model_name,
+                    "inference_executed": False,
+                    "llm_answer_accepted": False,
+                    "final_answer_source": "cloud_quota_exceeded",
+                    "real_model_executed": False,
+                    "quota_exhausted": True,
+                    "verification_passed": False,
+                    "fallback_used": False,
+                    "fallback_reason": CLOUD_QUOTA_EXCEEDED_MESSAGE,
+                    "verification_rejected": False,
+                    "rejection_reasons": [],
+                    "eval_count": gen_res.eval_count,
+                    "prompt_eval_count": gen_res.prompt_eval_count,
+                    "done": False,
+                    "latency_ms": gen_res.latency_ms,
+                    "cloud_provider": get_cloud_llm_config().get("note"),
+                },
+            }
         return _unavailable(
             gen_res.error_message or f"Provider '{active_provider.provider_name}' failed to generate a response.",
             gen_res=gen_res,

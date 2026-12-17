@@ -13,7 +13,7 @@
     "structural_answer_correctness": 0.3,
     "citation_completeness": 0.2,
     "source_completeness": 0.825,
-    "avg_response_time_ms": 0.001,
+    "avg_response_time_ms": 0.002,
     "estimated_total_aws_cost_usd_formula": 0.071
   },
   "improved_nexaquery_summary": {
@@ -25,7 +25,7 @@
     "structural_answer_correctness": 1.0,
     "citation_completeness": 1.0,
     "source_completeness": 1.0,
-    "avg_response_time_ms": 16.909,
+    "avg_response_time_ms": 26.639,
     "estimated_total_aws_cost_usd_formula": 0.061
   },
   "improved_case_results": [
@@ -75,7 +75,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 191.209,
+      "latency_ms": 288.847,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -129,7 +129,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 14.737,
+      "latency_ms": 32.538,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -183,7 +183,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 16.78,
+      "latency_ms": 36.297,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -237,7 +237,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 42.857,
+      "latency_ms": 32.729,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -291,7 +291,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 47.535,
+      "latency_ms": 39.524,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -345,7 +345,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 22.104,
+      "latency_ms": 41.987,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -383,7 +383,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 55.111,
+      "latency_ms": 104.59,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -421,7 +421,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 7.311,
+      "latency_ms": 11.994,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -459,7 +459,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 7.871,
+      "latency_ms": 16.808,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -497,7 +497,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 14.241,
+      "latency_ms": 25.8,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -535,7 +535,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 11.631,
+      "latency_ms": 18.139,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -573,7 +573,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 15.133,
+      "latency_ms": 19.094,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -635,7 +635,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 38.808,
+      "latency_ms": 59.847,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -697,7 +697,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 37.665,
+      "latency_ms": 47.003,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -759,7 +759,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 29.518,
+      "latency_ms": 62.072,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -821,7 +821,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 21.886,
+      "latency_ms": 49.211,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -883,7 +883,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 33.412,
+      "latency_ms": 62.317,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -911,7 +911,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.416,
+      "latency_ms": 0.656,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -939,7 +939,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.32,
+      "latency_ms": 0.528,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -967,7 +967,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.323,
+      "latency_ms": 0.588,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -995,7 +995,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.29,
+      "latency_ms": 0.562,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1023,7 +1023,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.083,
+      "latency_ms": 0.185,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1051,7 +1051,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 5.147,
+      "latency_ms": 9.763,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1079,7 +1079,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.633,
+      "latency_ms": 1.29,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1107,7 +1107,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.246,
+      "latency_ms": 0.589,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1135,7 +1135,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.451,
+      "latency_ms": 2.942,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1163,7 +1163,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.222,
+      "latency_ms": 0.386,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1191,7 +1191,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.148,
+      "latency_ms": 0.288,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1219,7 +1219,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.925,
+      "latency_ms": 1.806,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1247,7 +1247,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.826,
+      "latency_ms": 1.779,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1275,7 +1275,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 5.544,
+      "latency_ms": 9.005,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1303,7 +1303,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 2.805,
+      "latency_ms": 4.028,
       "estimated_cost_usd": 0.0015,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1331,7 +1331,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 0.216,
+      "latency_ms": 0.308,
       "estimated_cost_usd": 0.0,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1359,7 +1359,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 2.21,
+      "latency_ms": 3.606,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1387,7 +1387,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 2.014,
+      "latency_ms": 4.16,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1415,7 +1415,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.688,
+      "latency_ms": 3.482,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1443,7 +1443,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.7,
+      "latency_ms": 3.437,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1471,7 +1471,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 1.668,
+      "latency_ms": 3.419,
       "estimated_cost_usd": 0.002,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1517,7 +1517,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 9.602,
+      "latency_ms": 16.717,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
@@ -1579,7 +1579,7 @@
       "answer_correct": true,
       "citation_complete": true,
       "source_complete": true,
-      "latency_ms": 30.085,
+      "latency_ms": 47.239,
       "estimated_cost_usd": 0.0035,
       "proposed_ai_assessment": {
         "label": "AI-assisted (NOT human approval)",
