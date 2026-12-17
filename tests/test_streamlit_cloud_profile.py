@@ -69,6 +69,7 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         ]
         joined = "\n".join(lines).lower()
         self.assertIn("authlib==", joined)
+        self.assertIn("httpx==", joined)
         self.assertIn("streamlit==", joined)
         self.assertIn("pillow==", joined)
         self.assertIn("psycopg[binary]==", joined)
@@ -713,6 +714,45 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             self.assertEqual(synced_payload["count"], 1)
             self.assertEqual(synced_payload["region"], "us-east-1")
             self.assertTrue(synced_payload["closed"])
+
+    def test_12_oauth_starlette_client_and_httpx_dependency_present(self) -> None:
+        """
+        Regression test for Streamlit Cloud OIDC startup failure:
+        `authlib.integrations.starlette_client` and Streamlit OIDC routes import `httpx`,
+        which must be declared in `code/streamlit-app/requirements.txt` and importable.
+        """
+        app_reqs_path = ROOT / "code" / "streamlit-app" / "requirements.txt"
+        req_lines = [
+            l.strip()
+            for l in app_reqs_path.read_text(encoding="utf-8").splitlines()
+            if l.strip() and not l.startswith("#")
+        ]
+        httpx_lines = [l for l in req_lines if l.lower().startswith("httpx==")]
+        self.assertEqual(
+            len(httpx_lines),
+            1,
+            f"Expected explicit pinned httpx==... in {app_reqs_path}, found: {httpx_lines}",
+        )
+        ver_parts = tuple(int(p) for p in httpx_lines[0].split("==", 1)[1].split(".")[:3])
+        self.assertGreaterEqual(ver_parts, (0, 24, 1))
+        self.assertLess(ver_parts, (1, 0, 0))
+
+        import httpx
+        from authlib.integrations.starlette_client import OAuth
+        from authlib.integrations.starlette_client.apps import StarletteOAuth2App
+        from streamlit.web.server.starlette import starlette_auth_routes
+
+        self.assertTrue(hasattr(httpx, "__version__"))
+        self.assertTrue(hasattr(starlette_auth_routes, "create_oauth_redirect_route") or hasattr(starlette_auth_routes, "create_auth_routes"))
+        oauth = OAuth()
+        oauth.register(
+            name="auth0_check",
+            client_id="cid",
+            client_secret="csec",
+            server_metadata_url="https://example.invalid/.well-known/openid-configuration",
+            client_kwargs={"scope": "openid email profile"},
+        )
+        self.assertIsInstance(oauth.auth0_check, StarletteOAuth2App)
 
 
 if __name__ == "__main__":

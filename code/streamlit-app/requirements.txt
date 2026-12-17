@@ -1,6 +1,7 @@
 streamlit==1.68.0
 pillow==13.0.0
 Authlib==1.9.11
+httpx==0.29.0
 sqlglot==30.35.0
 cryptography==51.0.1
 PyJWT==2.15.1
