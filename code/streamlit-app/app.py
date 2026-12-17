@@ -143,7 +143,7 @@ def get_response(user_input, session_id):
             "model_override": user_settings.get("preferred_model") or None,
             "temperature_override": user_settings.get("temperature"),
         }
-        if get_security_mode() == SecurityMode.PROTECTED_LOCAL:
+        if _is_rbac_enforced():
             kwargs["auth_token"] = st.session_state.get("auth_token")
         response_output = process_local_query(**kwargs)
         st.session_state.clarification_state = response_output.get(
@@ -938,7 +938,7 @@ def show_message():
                         "comment": fb_comment,
                         "sql_query": latest_sql,
                     }
-                    if get_security_mode() == SecurityMode.PROTECTED_LOCAL:
+                    if _is_rbac_enforced():
                         fb_kwargs["auth_token"] = st.session_state.get("auth_token")
                     save_feedback(**fb_kwargs)
                     st.success("Feedback recorded (pending human review).")
@@ -956,7 +956,7 @@ def show_message():
                         "comment": fb_comment,
                         "sql_query": latest_sql,
                     }
-                    if get_security_mode() == SecurityMode.PROTECTED_LOCAL:
+                    if _is_rbac_enforced():
                         fb_kwargs["auth_token"] = st.session_state.get("auth_token")
                     save_feedback(**fb_kwargs)
                     st.info("Feedback recorded (flagged for human review).")
@@ -964,7 +964,7 @@ def show_message():
                     st.error(f"Could not save feedback: {redact_error_details(exc)}")
 
         can_view_diag = True
-        if get_security_mode() == SecurityMode.PROTECTED_LOCAL:
+        if _is_rbac_enforced():
             auth_sess = st.session_state.get("_auth_session")
             can_view_diag = bool(
                 auth_sess is not None
@@ -975,6 +975,11 @@ def show_message():
                 st.json(st.session_state["latest_diagnostics"])
 
     _render_human_review_panel()
+
+
+def _is_rbac_enforced() -> bool:
+    """Enforce session-token and RBAC permission checks in protected local or Streamlit Cloud OIDC mode."""
+    return bool(get_security_mode() == SecurityMode.PROTECTED_LOCAL or is_streamlit_cloud_profile())
 
 
 def _enforce_streamlit_cloud_oidc() -> bool:
@@ -1175,8 +1180,8 @@ def _enforce_ui_authentication() -> bool:
 
 def _render_human_review_panel() -> None:
     """Render RBAC-gated human feedback review & approved-example workflow."""
-    sec_mode = get_security_mode()
-    if sec_mode == SecurityMode.PROTECTED_LOCAL:
+    rbac_enforced = _is_rbac_enforced()
+    if rbac_enforced:
         auth_sess = st.session_state.get("_auth_session")
         if (
             auth_sess is None
@@ -1187,7 +1192,7 @@ def _render_human_review_panel() -> None:
     with st.expander("NexaQuery Verify – Human Review Summary"):
         try:
             auth_kwargs: Dict[str, Any] = {}
-            if sec_mode == SecurityMode.PROTECTED_LOCAL:
+            if rbac_enforced:
                 auth_kwargs["auth_token"] = st.session_state.get("auth_token")
             st.json(summarize_feedback(**auth_kwargs))
             if not hasattr(st, "selectbox"):
@@ -1393,8 +1398,8 @@ def _render_operator_recovery_panel() -> None:
     """Render operator-only recovery verification controls in LOCAL mode."""
     if get_execution_mode() != "LOCAL":
         return
-    sec_mode = get_security_mode()
-    if sec_mode == SecurityMode.PROTECTED_LOCAL:
+    rbac_enforced = _is_rbac_enforced()
+    if rbac_enforced:
         auth_sess = st.session_state.get("_auth_session")
         if auth_sess is None or Permission.USER_ADMIN not in ROLE_PERMISSIONS.get(auth_sess.role, frozenset()):
             return
@@ -1404,7 +1409,7 @@ def _render_operator_recovery_panel() -> None:
                 reconcile_local_recovery = _load_local_engine_attr("reconcile_local_recovery")
 
                 rec_kwargs: Dict[str, Any] = {}
-                if sec_mode == SecurityMode.PROTECTED_LOCAL:
+                if rbac_enforced:
                     rec_kwargs["auth_token"] = st.session_state.get("auth_token")
                 rec_summary = reconcile_local_recovery(**rec_kwargs)
                 st.json(rec_summary)

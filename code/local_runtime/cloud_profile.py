@@ -227,21 +227,21 @@ def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[
     Resolve subject and RBAC Role from native Streamlit `st.user` claims.
     Enforces explicit namespaced role claim (`https://nexaquery.app/roles` by default)
     with default-deny; NEVER elevates privileges from email or ordinary profile fields.
+    Distinguishes missing claim, empty role list, malformed claim type, and unknown roles
+    without logging or exposing tokens, emails, secrets, or raw claim payloads.
     """
     from oidc_auth import OIDCAuthorizationError
+
+    if not isinstance(user_claims, Mapping):
+        raise OIDCAuthorizationError("Access denied: invalid authenticated OIDC user claims.")
 
     subject = str(user_claims.get("sub") or "").strip()
     if not subject:
         raise OIDCAuthorizationError("Authenticated OIDC user is missing required 'sub' claim.")
 
     role_claim = (os.environ.get("NEXAQUERY_OIDC_ROLE_CLAIM") or DEFAULT_AUTH0_ROLE_CLAIM).strip()
-    raw_val = user_claims.get(role_claim)
-    if isinstance(raw_val, str):
-        roles_raw = [r.strip() for r in raw_val.split(",") if r.strip()]
-    elif isinstance(raw_val, (list, tuple)):
-        roles_raw = [str(r).strip() for r in raw_val if str(r).strip()]
-    else:
-        roles_raw = []
+    if not role_claim:
+        raise OIDCAuthorizationError("Access denied: NEXAQUERY_OIDC_ROLE_CLAIM configuration is missing or empty.")
 
     role_map: Dict[str, Role] = {
         "admin": Role.ADMIN,
@@ -252,15 +252,48 @@ def resolve_native_streamlit_user_role(user_claims: Mapping[str, Any]) -> Tuple[
     if custom_raw:
         try:
             parsed = json.loads(custom_raw)
-            if isinstance(parsed, dict):
-                role_map = {str(k).strip(): Role(str(v).strip().lower()) for k, v in parsed.items()}
+            if not isinstance(parsed, dict) or not parsed:
+                raise ValueError("NEXAQUERY_OIDC_GROUP_MAP must be a non-empty JSON object.")
+            role_map = {
+                str(k).strip().lower(): Role(str(v).strip().lower())
+                for k, v in parsed.items()
+                if str(k).strip()
+            }
+            if not role_map:
+                raise ValueError("NEXAQUERY_OIDC_GROUP_MAP resolved to an empty mapping.")
         except Exception as exc:
             raise OIDCAuthorizationError("Invalid NEXAQUERY_OIDC_GROUP_MAP configuration.") from exc
+
+    if role_claim not in user_claims or user_claims.get(role_claim) is None:
+        raise OIDCAuthorizationError(
+            f"Access denied: required RBAC role claim '{role_claim}' is missing from the ID token. "
+            "Verify the Auth0 Post-Login Action is deployed, attached to the Login flow, and NEXAQUERY_OIDC_ROLE_CLAIM matches."
+        )
+
+    raw_val = user_claims.get(role_claim)
+    if isinstance(raw_val, str):
+        roles_raw = [r.strip().lower() for r in raw_val.split(",") if r.strip()]
+    elif isinstance(raw_val, (list, tuple)):
+        if not all(isinstance(item, str) for item in raw_val):
+            raise OIDCAuthorizationError(
+                f"Access denied: malformed RBAC claim '{role_claim}'; expected an array of role strings."
+            )
+        roles_raw = [item.strip().lower() for item in raw_val if item.strip()]
+    else:
+        raise OIDCAuthorizationError(
+            f"Access denied: malformed RBAC claim '{role_claim}'; expected a role array or role string."
+        )
+
+    if not roles_raw:
+        raise OIDCAuthorizationError(
+            f"Access denied: RBAC claim '{role_claim}' is present but empty; this Auth0 user has no assigned role."
+        )
 
     mapped = [role_map[r] for r in roles_raw if r in role_map]
     if not mapped:
         raise OIDCAuthorizationError(
-            f"Access denied: missing or unrecognized RBAC role in claim '{role_claim}'."
+            f"Access denied: RBAC claim '{role_claim}' contains only unrecognized roles; "
+            "expected an allowed role (admin, lecturer, or student)."
         )
 
     for candidate in (Role.ADMIN, Role.LECTURER, Role.STUDENT):

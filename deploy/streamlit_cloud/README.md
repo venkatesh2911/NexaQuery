@@ -2,26 +2,36 @@
 
 ## 1. Architecture Summary
 - **Runtime**: Streamlit Community Cloud (`Python 3.13`), entrypoint `code/streamlit-app/app.py`, single dependency manifest `code/streamlit-app/requirements.txt` (includes `Authlib==1.9.11` for native Streamlit OIDC; root `requirements.txt` is reserved for AWS CDK).
-- **Identity (Auth0 Free Plan + Native Streamlit OIDC)**: Uses `st.login()`, `st.user.is_logged_in`, `st.user`, and `st.logout()` configured via `[auth]` in Streamlit Secrets. Authorization uses protected `app_metadata.nexaquery_role` (no Auth0 Role Management required) mapped to `https://nexaquery.app/roles` with default-deny authorization.
-- **Persistence (Neon PostgreSQL Free Tier)**: `PostgresSharedStore` (`sslmode=require`) persists shared sessions, feedback, approved examples, and hash-chained audit events across container sleeps/restarts.
-- **Query & Verification Engine**: Built-in AWS EC2 sample dataset (`ec2_dg.zip` + `1,288`-row `us-east-1` pricing SQLite snapshot) + workspace uploads + `AthenaGuard` + `NexaQuery Verify`, powered by **Cloudflare Workers AI** (`@cf/meta/llama-3.2-3b-instruct`, Free Plan 10,000 neurons/day) when configured in `[llm]` Secrets (stops cleanly on quota exhaustion without paid upgrade).
+- **Identity (Auth0 OIDC + Native Streamlit OIDC)**: Uses `st.login()`, `st.user.is_logged_in`, `st.user`, and `st.logout()` configured via `[auth]` in Streamlit Secrets. Authorization reads Auth0's assigned roles (`event.authorization.roles`) via a deployed Post-Login Action and emits `https://nexaquery.app/roles` onto the ID token and access token with strict default-deny authorization (`admin`, `lecturer`, `student` only).
+- **Persistence (Neon PostgreSQL Free Tier)**: `PostgresSharedStore` (`sslmode=require`) persists shared sessions, feedback, approved examples, ec2_pricing snapshots, and hash-chained audit events across container sleeps/restarts.
+- **Query & Verification Engine**: Built-in AWS EC2 sample dataset (`ec2_dg.zip` + `1,288`-row `us-east-1` pricing snapshot in SQLite/Neon Postgres) + workspace uploads + `AthenaGuard` + `NexaQuery Verify`, powered by **Cloudflare Workers AI** (`@cf/meta/llama-3.2-3b-instruct`, Free Plan 10,000 neurons/day) when configured in `[llm]` Secrets (stops cleanly on quota exhaustion without paid upgrade).
 
-## 2. Auth0 Free-Plan RBAC Setup (No Role Management Required)
-1. Create a free **Auth0** Regular Web Application:
+## 2. Auth0 Post-Login RBAC Setup (Required Manual Tenant Steps)
+> **Important:** Pushing `deploy/streamlit_cloud/auth0_post_login_action.js` to GitHub does **NOT** automatically deploy or run that code inside your Auth0 tenant (`dev-czvgmma5i7sqm0xe.au.auth0.com`). You must deploy it in the Auth0 Dashboard and attach it to the **Login / Post Login** trigger.
+
+1. Configure your **Auth0** Regular Web Application (`dev-czvgmma5i7sqm0xe.au.auth0.com`):
    - **Allowed Callback URLs**: `https://nexaquery-heitkpggbushmk9ezpypq4.streamlit.app/oauth2callback`
    - **Allowed Logout URLs**: `https://nexaquery-heitkpggbushmk9ezpypq4.streamlit.app/`
    - **Allowed Web Origins**: `https://nexaquery-heitkpggbushmk9ezpypq4.streamlit.app`
-2. In **Auth0 Dashboard → Actions → Library → Create Action** (Trigger: **Login / Post Login**), paste [auth0_post_login_action.js](auth0_post_login_action.js):
-   - Reads `event.user.app_metadata.nexaquery_role` (never `user_metadata`, `email`, `name`, or `event.authorization.roles`).
-   - Emits `https://nexaquery.app/roles` as `[role]` only for `"admin"`, `"lecturer"`, or `"student"`.
-   - Deploy the Action and attach it to the **Login** flow (**Actions → Flows → Login**).
-3. **Assigning Roles Safely (Manual)**:
-   - Go to **User Management → Users → Select User → Metadata → `app_metadata`** (never `user_metadata`).
-   - Set one of:
-     - `{"nexaquery_role": "admin"}`
-     - `{"nexaquery_role": "lecturer"}`
-     - `{"nexaquery_role": "student"}`
-   - Save. When a user's role is changed or removed, the user must re-authenticate; any active server-side session with a mismatched or revoked role is immediately invalidated by the app.
+2. Create and deploy the **Post-Login Action**:
+   - In **Auth0 Dashboard → Actions → Library → Create Action → Build from scratch**:
+     - **Name**: `NexaQuery RBAC Role Claim`
+     - **Trigger**: `Login / Post Login`
+     - **Runtime**: `Node 18` or `Node 22`
+   - Paste the exact contents of [auth0_post_login_action.js](auth0_post_login_action.js):
+     - Reads `event.authorization.roles` (never `user_metadata`, `email`, browser input, or hardcoded admin accounts).
+     - Normalizes whitespace and case only for `"admin"`, `"lecturer"`, `"student"`.
+     - Emits `https://nexaquery.app/roles` as an array on both `api.idToken` (read by Streamlit `st.user`) and `api.accessToken`.
+     - Emits `[]` if no assigned roles are present (preserving fail-closed default-deny).
+   - Click **Deploy** (saving a draft alone does NOT run the Action).
+3. Attach the Action to the **Login** flow:
+   - Go to **Auth0 Dashboard → Actions → Triggers → post-login** (or **Actions → Flows → Login**).
+   - Drag the deployed **NexaQuery RBAC Role Claim** Action between `Start` and `Complete`.
+   - Click **Apply**.
+4. **Assigning Roles to Auth0 Users (Manual)**:
+   - Ensure Auth0 RBAC roles `admin`, `lecturer`, and `student` exist under **User Management → Roles**.
+   - Go to **User Management → Users → Select User → Roles → Assign Roles**, and assign one of: `admin`, `lecturer`, or `student`.
+   - Sign out and sign back in on Streamlit Cloud so Auth0 issues a fresh ID token containing `https://nexaquery.app/roles`. When a user's role is changed or removed, active server-side sessions with a mismatched or revoked role are immediately invalidated.
 
 ## 3. Neon & Streamlit Cloud Deployment Steps (Manual)
 1. Create a free **Neon** PostgreSQL database and copy its pooled connection string (`?sslmode=require`).

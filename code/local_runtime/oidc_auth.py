@@ -416,25 +416,30 @@ class OIDCClient:
         raw_val = claims.get(self.config.role_claim)
         if isinstance(raw_val, str):
             groups = [g.strip() for g in raw_val.split(",") if g.strip()]
-        elif isinstance(raw_val, list):
-            groups = [str(g).strip() for g in raw_val if str(g).strip()]
+        elif isinstance(raw_val, (list, tuple)):
+            if not all(isinstance(g, str) for g in raw_val):
+                raise OIDCAuthorizationError(
+                    "Malformed OIDC RBAC role/group claim; expected an array of role strings."
+                )
+            groups = [g.strip() for g in raw_val if g.strip()]
         else:
             groups = []
 
+        norm_map = {str(k).strip().lower(): v for k, v in self.config.group_role_map.items()}
         mapped: List[Role] = []
         matched_groups: List[str] = []
         for g in groups:
-            role = self.config.group_role_map.get(g)
+            role = norm_map.get(g.lower())
             if role is not None:
                 mapped.append(role)
-                matched_groups.append(g)
+                matched_groups.append(g.lower())
 
         if not mapped:
             raise OIDCAuthorizationError(
                 "Authenticated OIDC user does not belong to an explicitly authorized role/group."
             )
 
-        # Deterministic least-privilege precedence if multiple groups exist unless admin explicitly mapped
+        # Deterministic precedence if multiple groups exist
         for candidate in (Role.ADMIN, Role.LECTURER, Role.STUDENT):
             if candidate in mapped:
                 return candidate, tuple(matched_groups)
