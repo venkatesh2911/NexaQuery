@@ -52,6 +52,7 @@ try:  # noqa: E402
 except Exception:  # pragma: no cover - optional in pure-local environments
     _PSYCOPG_ERROR = PersistenceError
 from security import (  # noqa: E402
+    PROFILE_AWS,
     PROFILE_LOCAL_AWS_COMPATIBLE,
     get_operating_profile,
     get_profile_banner,
@@ -60,8 +61,23 @@ from security import (  # noqa: E402
     redact_error_details,
     validate_aws_runtime_config,
 )
-from object_storage import LocalObjectStorageProvider  # noqa: E402
-from service_interfaces import resolve_profile_registry  # noqa: E402
+from aws_integration import (  # noqa: E402
+    AWSIntegrationError,
+    DirectAthenaExecutor,
+    execute_aws_mode_query,
+    get_detailed_operating_mode,
+    verify_aws_service_connections,
+)
+from object_storage import (  # noqa: E402
+    LocalObjectStorageProvider,
+    ObjectStorageError,
+    S3ObjectStorageProvider,
+)
+from service_interfaces import (  # noqa: E402
+    GlueSchemaCatalogProvider,
+    LocalSchemaCatalogProvider,
+    resolve_profile_registry,
+)
 from cloud_profile import (  # noqa: E402
     apply_streamlit_secrets_to_env,
     is_public_guest_mode_enabled,
@@ -171,35 +187,62 @@ def get_response(user_input, session_id):
         raise ValueError(cfg_err or "Invalid AWS runtime configuration.")
 
     existing_conn = sys.modules.get("connections")
-    if existing_conn is not None and hasattr(
-        getattr(existing_conn, "Connections", None), "lambda_function_name"
-    ):
-        Connections = existing_conn.Connections
-    else:
-        import importlib.util
-
-        conn_spec = importlib.util.spec_from_file_location(
-            "streamlit_connections", APP_DIR / "connections.py"
-        )
-        assert conn_spec and conn_spec.loader
-        conn_mod = importlib.util.module_from_spec(conn_spec)
-        conn_spec.loader.exec_module(conn_mod)
-        Connections = conn_mod.Connections
-
-    payload = {
-        "body": {
-            "query": user_input,
-            "session_id": session_id,
-            "clarification_state": clar_state,
-        }
-    }
-    lambda_function_name = Connections.lambda_function_name
-    response = Connections.lambda_client.invoke(
-        FunctionName=lambda_function_name,
-        InvocationType="RequestResponse",
-        Payload=json.dumps(payload),
+    has_mock_conn = existing_conn is not None and hasattr(
+        getattr(existing_conn, "Connections", None), "lambda_client"
     )
-    response_output = json.loads(response["Payload"].read().decode("utf-8"))
+    lambda_fn_env = (os.environ.get("LAMBDA_FUNCTION_NAME") or "").strip()
+
+    if has_mock_conn or lambda_fn_env:
+        if has_mock_conn:
+            Connections = existing_conn.Connections
+        else:
+            import importlib.util
+
+            conn_spec = importlib.util.spec_from_file_location(
+                "streamlit_connections", APP_DIR / "connections.py"
+            )
+            assert conn_spec and conn_spec.loader
+            conn_mod = importlib.util.module_from_spec(conn_spec)
+            conn_spec.loader.exec_module(conn_mod)
+            Connections = conn_mod.Connections
+
+        payload = {
+            "body": {
+                "query": user_input,
+                "session_id": session_id,
+                "clarification_state": clar_state,
+            }
+        }
+        lambda_function_name = Connections.lambda_function_name
+        response = Connections.lambda_client.invoke(
+            FunctionName=lambda_function_name,
+            InvocationType="RequestResponse",
+            Payload=json.dumps(payload),
+        )
+        response_output = json.loads(response["Payload"].read().decode("utf-8"))
+        st.session_state.clarification_state = response_output.get("clarification_state")
+        return response_output
+
+    # Direct boto3 AWS orchestration (Bedrock Converse + KB/S3 + Glue/Athena + AthenaGuard)
+    ws_store = _get_workspace_store()
+    actor_id = _current_actor_id()
+    ws_id = st.session_state.get("active_workspace_id")
+    history: List[Dict[str, str]] = []
+    past_q = st.session_state.get("questions") or []
+    past_a = st.session_state.get("answers") or []
+    for q_item, a_item in list(zip(past_q, past_a))[-6:]:
+        history.append({"role": "user", "content": str(q_item)})
+        history.append({"role": "assistant", "content": str(a_item)[:500]})
+
+    response_output = execute_aws_mode_query(
+        query=user_input,
+        session_id=session_id,
+        user_id=actor_id,
+        workspace_id=ws_id,
+        workspace_store=ws_store,
+        clarification_state=clar_state,
+        conversation_history=history,
+    )
     st.session_state.clarification_state = response_output.get("clarification_state")
     return response_output
 
@@ -1580,6 +1623,8 @@ def _get_workspace_store() -> WorkspaceStore:
         try:
             cached = WorkspaceStore()
         except Exception as exc:  # noqa: BLE001
+            if is_shared_persistence_required():
+                raise
             logger.warning(
                 "Shared Postgres workspace store unavailable (%s); using local SQLite workspace store.",
                 redact_error_details(exc),
@@ -1806,15 +1851,37 @@ def _render_workspace_sidebar(store: WorkspaceStore, user_id: str, active_ws: Di
 
 
 def _render_knowledge_base_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[str, Any]) -> None:
-    st.subheader(f"Workspace Knowledge Base — {active_ws['name']}")
-    st.caption(
-        "Upload PDF, DOCX, TXT, Markdown, or CSV files (max 10 MB). Documents are isolated to this workspace. "
-        "The built-in EC2 Developer Guide sample knowledge base remains available."
+    st.subheader(f"Document Intelligence — {active_ws['name']}")
+    profile = get_operating_profile()
+    obj_store = None
+    storage_err = ""
+    if profile == PROFILE_AWS:
+        s3_bucket = (os.environ.get("NEXAQUERY_S3_BUCKET") or "").strip()
+        if s3_bucket:
+            try:
+                obj_store = S3ObjectStorageProvider(bucket_name=s3_bucket)
+            except ObjectStorageError as exc:
+                storage_err = redact_error_details(exc)
+        else:
+            storage_err = "AWS mode requires NEXAQUERY_S3_BUCKET for S3 document storage."
+    else:
+        try:
+            obj_store = LocalObjectStorageProvider()
+        except Exception as exc:
+            storage_err = redact_error_details(exc)
+
+    backend_lbl = (
+        f"Amazon S3 (`{getattr(obj_store, 'bucket_name', 'configured')}`)"
+        if getattr(obj_store, "is_live_aws", False)
+        else (getattr(obj_store, "backend_label", "Workspace Database Storage Only"))
     )
-    try:
-        obj_store = LocalObjectStorageProvider() if get_operating_profile() == PROFILE_LOCAL_AWS_COMPATIBLE else None
-    except Exception:
-        obj_store = None
+    st.caption(
+        f"Object Storage Backend: **{backend_lbl}** | Supported: PDF, DOCX, TXT, Markdown, CSV (max 10 MB). "
+        "Documents are strictly isolated per workspace."
+    )
+    if storage_err:
+        st.error(f"Document storage unavailable: {storage_err}")
+
     doc_mgr = WorkspaceDocumentManager(store, object_store=obj_store)
     uploaded = st.file_uploader(
         "Upload document to workspace",
@@ -1822,16 +1889,45 @@ def _render_knowledge_base_tab(store: WorkspaceStore, user_id: str, active_ws: D
         key="ws_doc_uploader",
     )
     if uploaded is not None and st.button("Ingest & Index Document", key="ws_ingest_btn"):
-        try:
-            res = doc_mgr.ingest_document(
-                user_id, active_ws["workspace_id"], uploaded.name, uploaded.getvalue()
-            )
-            if res.get("duplicate"):
-                st.info(res["message"])
-            else:
-                st.success(res["message"])
-        except (DocumentIngestionError, WorkspaceValidationError) as exc:
-            st.error(str(exc))
+        if profile == PROFILE_AWS and obj_store is None:
+            st.error("Cannot upload document in AWS mode without a valid NEXAQUERY_S3_BUCKET.")
+        else:
+            try:
+                res = doc_mgr.ingest_document(
+                    user_id, active_ws["workspace_id"], uploaded.name, uploaded.getvalue()
+                )
+                if res.get("duplicate"):
+                    st.info(res["message"])
+                else:
+                    store_note = (
+                        f" | Object key: `{res['object_storage_key']}`"
+                        if res.get("object_storage_key")
+                        else ""
+                    )
+                    st.success(f"{res['message']}{store_note}")
+            except (DocumentIngestionError, WorkspaceValidationError, ObjectStorageError) as exc:
+                st.error(redact_error_details(exc))
+
+    search_col1, search_col2 = st.columns([4, 1])
+    with search_col1:
+        doc_search_q = st.text_input(
+            "Search uploaded workspace passages",
+            placeholder="Search terms inside your uploaded PDF/DOCX/TXT documents...",
+            key="ws_doc_search_q",
+        )
+    with search_col2:
+        do_doc_search = st.button("Search Docs", key="ws_doc_search_btn")
+    if do_doc_search and doc_search_q.strip():
+        hits = doc_mgr.search_documents(user_id, active_ws["workspace_id"], doc_search_q.strip(), top_k=5)
+        if not hits:
+            st.info("No matching passages found in this workspace's uploaded documents.")
+        else:
+            for idx_h, hit in enumerate(hits, start=1):
+                st.markdown(
+                    f"**{idx_h}. `{hit['filename']}`** (`{hit['file_type']}`, chunk `{hit['chunk_index'] + 1}`, score `{hit['score']}`)"
+                )
+                st.caption(f"Citation: `workspace://{active_ws['workspace_id']}/documents/{hit['doc_id']}#chunk-{hit['chunk_index']}`")
+                st.text(str(hit["text"])[:700])
 
     docs = store.list_documents(user_id, active_ws["workspace_id"])
     if not docs:
@@ -1856,11 +1952,72 @@ def _render_knowledge_base_tab(store: WorkspaceStore, user_id: str, active_ws: D
 
 
 def _render_databases_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[str, Any]) -> None:
-    st.subheader(f"Workspace Databases — {active_ws['name']}")
+    st.subheader(f"Database Intelligence — {active_ws['name']}")
+    profile = get_operating_profile()
     st.caption(
-        "Connect an external SQLite or PostgreSQL database in strict read-only mode. "
-        "All queries are validated by AthenaGuard against allowlisted tables/columns and capped at LIMIT 100."
+        "Read-only SQL intelligence protected by AthenaGuard (allowlisted tables/columns, LIMIT <= 100, "
+        "no DDL/DML). Built-in EC2 pricing treats Spot 0.0 values as unpopulated/unavailable."
     )
+
+    # 1. Schema Discovery (AWS Glue Data Catalog vs Local Catalog)
+    with st.expander("Schema Discovery (Glue Data Catalog / Local Pricing Schema)", expanded=False):
+        if profile == PROFILE_AWS:
+            glue_db = (os.environ.get("GLUE_DATABASE_NAME") or os.environ.get("TEXT2SQL_DATABASE") or "").strip()
+            if not glue_db:
+                st.warning("AWS mode active, but GLUE_DATABASE_NAME is not configured.")
+            else:
+                try:
+                    cat = GlueSchemaCatalogProvider(database_name=glue_db)
+                    desc = cat.describe_catalog()
+                    st.markdown(f"**Catalog:** `{desc['backend_label']}` | **Database:** `{desc['database']}`")
+                    for tbl in desc.get("tables") or []:
+                        sch = cat.get_table_schema(tbl)
+                        st.markdown(f"- Table `{tbl}`")
+                        st.json(sch.get("columns") or [])
+                except Exception as exc:
+                    st.error(f"Glue schema discovery failed cleanly: {redact_error_details(exc)}")
+        else:
+            local_cat = LocalSchemaCatalogProvider(workspace_store=store)
+            desc = local_cat.describe_catalog(user_id=user_id, workspace_id=active_ws["workspace_id"])
+            st.markdown(f"**Catalog:** `{desc['backend_label']}`")
+            st.json(desc)
+
+    # 2. Direct AthenaGuard Read-Only SQL Explorer
+    with st.expander("Read-Only Guarded SQL Runner (Athena / Local Pricing)", expanded=False):
+        sql_sample = st.text_input(
+            "SQL SELECT Query (read-only)",
+            value="SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price FROM ec2_pricing WHERE instance_name = 't3.micro' LIMIT 5",
+            key="db_sql_input",
+        )
+        if st.button("Validate & Run Read-Only SQL", key="db_sql_run_btn"):
+            if profile == PROFILE_AWS:
+                wg = (os.environ.get("ATHENA_WORKGROUP") or "").strip()
+                if not wg:
+                    st.error("AWS Athena mode requires ATHENA_WORKGROUP to be configured.")
+                else:
+                    executor = DirectAthenaExecutor(workgroup=wg)
+                    res = executor.execute_query(sql_sample)
+                    st.markdown(
+                        f"**Backend:** `{res.get('backend')}` | **Status:** `{res.get('execution_status')}` | "
+                        f"**Query ID:** `{res.get('athena_query_id') or 'N/A'}` | **Rows:** `{res.get('row_count', 0)}`"
+                    )
+                    if res.get("success"):
+                        rows_out = res.get("rows") or []
+                        st.json(rows_out)
+                    else:
+                        st.error(f"[{res.get('error_category')}] {redact_error_details(res.get('error_message'))}")
+            else:
+                local_db_mod = importlib.import_module("local_db")
+                ldb = local_db_mod.LocalEC2Database()
+                res = ldb.execute_sql(sql_sample)
+                st.markdown(
+                    f"**Backend:** `{res.backend}` | **Status:** `{res.execution_status}` | **Rows:** `{len(res.rows)}`"
+                )
+                if res.success:
+                    st.json(res.rows)
+                else:
+                    st.error(f"[{res.error_category}] {redact_error_details(res.error_message)}")
+
     if st.session_state.get("_is_public_guest"):
         st.info(
             "Custom external database registration is disabled in Public Guest Mode. "
@@ -1973,13 +2130,148 @@ def _render_settings_health_tab(store: WorkspaceStore, user_id: str) -> None:
         f"(`{llm_status.get('endpoint')}`) | **Configured Provider:** `{llm_status.get('configured_provider')}` | "
         f"**Cloud AI ({cloud_status.get('provider')}):** `{cloud_status.get('note')}`"
     )
+
+
+def _render_answer_evidence_tab() -> None:
+    """Display retrieved passages, SQL queries, Athena Query IDs, citations, and freshness."""
+    st.subheader("Answer Evidence & Citations")
+    questions = st.session_state.get("questions") or []
+    answers = st.session_state.get("answers") or []
+    details_list = st.session_state.get("answer_details") or []
+    diag = st.session_state.get("latest_diagnostics") or {}
+
+    if not questions:
+        st.info("Submit a question in Hybrid Intelligence to inspect its evidence, SQL, citations, and freshness here.")
+        return
+
+    latest_idx = len(answers) - 1
+    st.markdown(f"**Latest Question:** `{questions[latest_idx]}`")
+    latest_details = details_list[latest_idx] if latest_idx < len(details_list) else []
+    exec_sum = diag.get("execution_summary") or {}
+    ai_prov = diag.get("ai_provider") or {}
+    route_info = diag.get("route") or {}
+
+    st.caption(
+        f"Route: `{route_info.get('route', st.session_state.get('last_route', 'UNKNOWN'))}` | "
+        f"Mode: `{exec_sum.get('execution_mode', os.environ.get('NEXAQUERY_EXECUTION_MODE', 'LOCAL'))}` | "
+        f"Model Source: `{ai_prov.get('final_answer_source', ai_prov.get('active_provider', 'unknown'))}` | "
+        f"Athena Query ID: `{exec_sum.get('athena_query_id') or 'N/A'}`"
+    )
+    if exec_sum.get("sql_executed"):
+        st.markdown("**Executed Read-Only SQL:**")
+        st.code(str(exec_sum["sql_executed"]), language="sql")
+
+    if not latest_details:
+        st.info("No external or database evidence citations were attached to the latest response.")
+        return
+
+    for idx_e, ev in enumerate(latest_details, start=1):
+        if not isinstance(ev, dict):
+            continue
+        title = ev.get("source_name") or ev.get("document_id") or f"Evidence {idx_e}"
+        ev_type = ev.get("evidence_type") or "evidence"
+        st.markdown(
+            f"**{idx_e}. [{ev.get('evidence_id', f'ev-{idx_e}')}] ({ev_type}) {title}** "
+            f"— validation: `{ev.get('validation_status', 'unknown')}`, "
+            f"freshness: `{ev.get('freshness_status', 'unknown')}`"
+        )
+        if ev.get("source_url"):
+            st.caption(f"Source / Page Citation: `{ev['source_url']}`")
+        if ev.get("sql_query_reference"):
+            st.code(str(ev["sql_query_reference"]), language="sql")
+        if ev.get("content"):
+            st.text(str(ev["content"])[:1500])
+
+
+def _render_aws_status_tab(store: WorkspaceStore, user_id: str) -> None:
+    """Display the three operating modes, live AWS connectivity checks, and model preferences."""
+    st.subheader("Operating Modes & AWS Service Status")
+    mode_info = get_detailed_operating_mode()
+    st.info(
+        f"**Active Operating Mode:** `{mode_info['mode_id']}` ({mode_info['label']})  \n"
+        f"{mode_info['description']}"
+    )
+    st.caption(
+        "Three Supported Modes: "
+        "`LOCAL_DEVELOPMENT` (offline local adapters) | "
+        "`CURRENT_CLOUD_HOSTING` (Streamlit Community Cloud + Neon PostgreSQL) | "
+        "`AWS_PRODUCTION` (live Bedrock, S3, Glue Data Catalog, Athena via boto3)."
+    )
+
+    aws_table_rows = [
+        {"Component": "Operating Mode", "Status": mode_info["mode_id"], "Detail": mode_info["label"]},
+        {"Component": "AWS Region", "Status": mode_info["region"], "Detail": "Requires explicit region in AWS mode"},
+        {"Component": "AWS Credentials", "Status": "PRESENT" if mode_info["aws_credentials_present"] else "NOT CONFIGURED", "Detail": f"Source: {mode_info['credential_source']}"},
+        {"Component": "Bedrock Model ID", "Status": "CONFIGURED" if mode_info["bedrock_model_configured"] else "NOT SET", "Detail": mode_info["bedrock_model_id"]},
+        {"Component": "Bedrock Knowledge Base", "Status": "CONFIGURED" if mode_info["knowledge_base_configured"] else "NOT SET", "Detail": "KNOWLEDGEBASE_ID"},
+        {"Component": "Amazon S3 Bucket", "Status": "CONFIGURED" if mode_info["s3_bucket_configured"] else "NOT SET", "Detail": "NEXAQUERY_S3_BUCKET"},
+        {"Component": "AWS Glue Catalog", "Status": "CONFIGURED" if mode_info["glue_database_configured"] else "NOT SET", "Detail": "GLUE_DATABASE_NAME"},
+        {"Component": "Amazon Athena WorkGroup", "Status": "CONFIGURED" if mode_info["athena_workgroup_configured"] else "NOT SET", "Detail": "ATHENA_WORKGROUP"},
+        {"Component": "Database Persistence Backend", "Status": store.backend_name.upper(), "Detail": "Neon PostgreSQL when configured, else local SQLite"},
+    ]
+    md_lines = [
+        "| Component | Status | Detail |",
+        "| --- | --- | --- |",
+    ]
+    for row in aws_table_rows:
+        md_lines.append(f"| {row['Component']} | `{row['Status']}` | {row['Detail']} |")
+    st.markdown("\n".join(md_lines))
+
+    if st.button("Verify Live AWS Services", key="btn_verify_aws_live"):
+        if not mode_info["aws_credentials_present"]:
+            st.warning(
+                "AWS credentials are not configured in this runtime environment. "
+                "Local/cloud features remain active without pretending AWS services are connected."
+            )
+        else:
+            st.session_state["_aws_live_check"] = verify_aws_service_connections()
+
+    live_chk = st.session_state.get("_aws_live_check")
+    if isinstance(live_chk, dict):
+        st.markdown(
+            f"**Last Live AWS Check:** `{live_chk.get('checked_at')}` | "
+            f"Identity Verified: `{live_chk.get('identity_verified')}` | "
+            f"Account: `{live_chk.get('account_masked', 'UNAVAILABLE')}`"
+        )
+        st.json(live_chk.get("services") or {})
+
     _render_profile_adapters_and_review_panel()
+    _render_settings_health_tab(store, user_id)
+
+
+def _render_verification_dashboard_tab() -> None:
+    """Display NexaQuery Verify checks, AthenaGuard status, data provenance, and RBAC admin tools."""
+    st.subheader("Verification & Security Dashboard")
+    diag = st.session_state.get("latest_diagnostics") or {}
+    grounding = (diag.get("grounding") or {}).get("verification") or {}
+    ai_prov = diag.get("ai_provider") or {}
+
+    if diag:
+        st.json(
+            {
+                "route": (diag.get("route") or {}).get("route"),
+                "verification_verdict": grounding.get("verdict"),
+                "citation_valid": grounding.get("citation_valid"),
+                "supported_claims": grounding.get("supported_claims"),
+                "total_claims": grounding.get("total_claims"),
+                "semantic_nli_performed": grounding.get("semantic_verification_performed"),
+                "ai_provider_source": ai_prov.get("final_answer_source"),
+                "bedrock_executed": bool(ai_prov.get("is_bedrock")),
+                "fallback_used": bool(ai_prov.get("fallback_used")),
+                "sql_executed": (diag.get("execution_summary") or {}).get("sql_executed"),
+                "athena_query_id": (diag.get("execution_summary") or {}).get("athena_query_id"),
+            }
+        )
+    else:
+        st.info("Submit a question in Hybrid Intelligence to inspect NexaQuery Verify & AthenaGuard telemetry.")
+
     _render_data_sources_panel()
     _render_operator_recovery_panel()
+    _render_benchmark_review_panel()
 
 
 def _render_profile_adapters_and_review_panel() -> None:
-    """Display active profile service adapters and admin manual benchmark review controls."""
+    """Display active profile service adapters cleanly."""
     with st.expander("Operating Profile & Service Adapters", expanded=False):
         try:
             reg = resolve_profile_registry(allow_unconfigured_aws_inspect=True)
@@ -1994,6 +2286,10 @@ def _render_profile_adapters_and_review_panel() -> None:
             )
         except Exception as exc:
             st.error(f"Could not inspect service adapters: {redact_error_details(exc)}")
+
+
+def _render_benchmark_review_panel() -> None:
+    """Display RBAC-gated admin/lecturer manual benchmark review controls."""
 
     sec_mode = get_security_mode()
     auth_sess = st.session_state.get("_auth_session")
@@ -2144,23 +2440,42 @@ def main():
         show_footer()
         return
     # --- Section 3 ---
-    store, user_id, active_ws = _ensure_workspace_session()
+    try:
+        store, user_id, active_ws = _ensure_workspace_session()
+    except (PersistenceError, _PSYCOPG_ERROR) as exc:
+        st.error(
+            "Shared Neon PostgreSQL workspace persistence is unavailable (failing closed). "
+            f"Detail: {redact_error_details(exc)}"
+        )
+        show_footer()
+        return
     _render_workspace_sidebar(store, user_id, active_ws)
 
-    tab_chat, tab_kb, tab_db, tab_settings = st.tabs(
-        ["Chat", "Knowledge Base", "Databases", "Settings & Health"]
+    tab_hybrid, tab_docs, tab_db, tab_evidence, tab_aws, tab_verify = st.tabs(
+        [
+            "Hybrid Intelligence",
+            "Document Intelligence",
+            "Database Intelligence",
+            "Answer Evidence",
+            "AWS Service Status",
+            "Verification Dashboard",
+        ]
     )
-    with tab_chat:
+    with tab_hybrid:
         show_message()
         if st.session_state.get("questions") and st.button("Retry Last Question", key="retry_last_btn"):
             st.session_state["_pending_question"] = str(st.session_state["questions"][-1]).strip()
             st.rerun()
-    with tab_kb:
+    with tab_docs:
         _render_knowledge_base_tab(store, user_id, active_ws)
     with tab_db:
         _render_databases_tab(store, user_id, active_ws)
-    with tab_settings:
-        _render_settings_health_tab(store, user_id)
+    with tab_evidence:
+        _render_answer_evidence_tab()
+    with tab_aws:
+        _render_aws_status_tab(store, user_id)
+    with tab_verify:
+        _render_verification_dashboard_tab()
     # --- Foot Section ---
     show_footer()
 

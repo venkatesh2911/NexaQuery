@@ -146,6 +146,10 @@ def inspect_aws_runtime_status() -> dict[str, object]:
     ).strip()
     lambda_name = (os.environ.get("LAMBDA_FUNCTION_NAME") or "").strip()
     kb_id = (os.environ.get("KNOWLEDGEBASE_ID") or "").strip()
+    bedrock_model = (os.environ.get("BEDROCK_MODEL_ID") or os.environ.get("NEXAQUERY_BEDROCK_MODEL_ID") or "").strip()
+    s3_bucket = (os.environ.get("NEXAQUERY_S3_BUCKET") or os.environ.get("ATHENA_BUCKET_NAME") or "").strip()
+    glue_db = (os.environ.get("GLUE_DATABASE_NAME") or os.environ.get("TEXT2SQL_DATABASE") or "").strip()
+    athena_wg = (os.environ.get("ATHENA_WORKGROUP") or "").strip()
     creds_present = False
     creds_method = "none"
     env_key = bool((os.environ.get("AWS_ACCESS_KEY_ID") or "").strip() and (os.environ.get("AWS_SECRET_ACCESS_KEY") or "").strip())
@@ -183,6 +187,11 @@ def inspect_aws_runtime_status() -> dict[str, object]:
         "credential_source": creds_method,
         "lambda_configured": bool(lambda_name),
         "knowledgebase_configured": bool(kb_id),
+        "bedrock_model_configured": bool(bedrock_model),
+        "bedrock_model_id": bedrock_model or "NOT SET",
+        "s3_bucket_configured": bool(s3_bucket),
+        "glue_database_configured": bool(glue_db),
+        "athena_workgroup_configured": bool(athena_wg),
         "reason": reason,
     }
 

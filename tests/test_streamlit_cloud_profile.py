@@ -178,71 +178,80 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         os.environ["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
         apply_streamlit_secrets_to_env(sec)
 
-        # 1. Unauthenticated user -> sees Sign in with Auth0 button, no chat
-        with (
-            patch("streamlit.secrets", sec),
-            patch("auth.get_auth_service", return_value=svc),
-            patch("streamlit.user", _FakeStUser(False)),
-            patch("streamlit.login") as mock_login,
-        ):
-            at_anon = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_anon.run(timeout=20)
-            self.assertEqual(len(at_anon.chat_input), 0)
-            login_btns = [b for b in at_anon.button if b.key == "btn_native_oidc_login"]
-            self.assertEqual(len(login_btns), 1)
-            login_btns[0].click().run(timeout=20)
-            self.assertTrue(mock_login.called)
+        import tempfile
+        with tempfile.TemporaryDirectory() as ws_tmp:
+            ws_file = str(Path(ws_tmp) / "t04_ws.db")
+            # 1. Unauthenticated user -> sees Sign in with Auth0 button, no chat
+            with (
+                patch.dict(os.environ, {"NEXAQUERY_WORKSPACE_DB_PATH": ws_file}),
+                patch("streamlit.secrets", sec),
+                patch("auth.get_auth_service", return_value=svc),
+                patch("workspace_store.create_shared_store_from_env", return_value=None),
+                patch("streamlit.user", _FakeStUser(False)),
+                patch("streamlit.login") as mock_login,
+            ):
+                at_anon = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_anon.run(timeout=20)
+                self.assertEqual(len(at_anon.chat_input), 0)
+                login_btns = [b for b in at_anon.button if b.key == "btn_native_oidc_login"]
+                self.assertEqual(len(login_btns), 1)
+                login_btns[0].click().run(timeout=20)
+                self.assertTrue(mock_login.called)
 
-        # 2. Authenticated student -> chat available, admin human review hidden; Logout revokes shared session
-        student_user = _FakeStUser(True, {"sub": "auth0|stu1", "https://nexaquery.app/roles": ["student"]})
-        with (
-            patch("streamlit.secrets", sec),
-            patch("auth.get_auth_service", return_value=svc),
-            patch("streamlit.user", student_user),
-            patch("streamlit.logout") as mock_logout,
-        ):
-            at_stu = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_stu.run(timeout=20)
-            self.assertEqual(len(at_stu.error), 0)
-            self.assertGreaterEqual(len(at_stu.text_input), 1)
-            self.assertEqual(len(fake_store.sessions), 1)
-            tok = at_stu.session_state["auth_token"]
-            self.assertEqual(svc.validate_session(tok).role, Role.STUDENT)
+            # 2. Authenticated student -> chat available, admin human review hidden; Logout revokes shared session
+            student_user = _FakeStUser(True, {"sub": "auth0|stu1", "https://nexaquery.app/roles": ["student"]})
+            with (
+                patch.dict(os.environ, {"NEXAQUERY_WORKSPACE_DB_PATH": ws_file}),
+                patch("streamlit.secrets", sec),
+                patch("auth.get_auth_service", return_value=svc),
+                patch("workspace_store.create_shared_store_from_env", return_value=None),
+                patch("streamlit.user", student_user),
+                patch("streamlit.logout") as mock_logout,
+            ):
+                at_stu = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_stu.run(timeout=20)
+                self.assertEqual(len(at_stu.error), 0)
+                self.assertGreaterEqual(len(at_stu.text_input), 1)
+                self.assertEqual(len(fake_store.sessions), 1)
+                tok = at_stu.session_state["auth_token"]
+                self.assertEqual(svc.validate_session(tok).role, Role.STUDENT)
 
-            logout_btns = [b for b in at_stu.button if b.key == "btn_logout"]
-            self.assertEqual(len(logout_btns), 1)
-            logout_btns[0].click().run(timeout=20)
-            self.assertTrue(mock_logout.called)
-            with self.assertRaises(AuthError):
-                svc.validate_session(tok)
+                logout_btns = [b for b in at_stu.button if b.key == "btn_logout"]
+                self.assertEqual(len(logout_btns), 1)
+                logout_btns[0].click().run(timeout=20)
+                self.assertTrue(mock_logout.called)
+                with self.assertRaises(AuthError):
+                    svc.validate_session(tok)
 
-        # 3. Revoked or expired server-side session MUST NOT silently re-issue even if st.user.is_logged_in is True
-        with (
-            patch("streamlit.secrets", sec),
-            patch("auth.get_auth_service", return_value=svc),
-            patch("streamlit.user", student_user),
-        ):
-            at_tab1 = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_tab1.run(timeout=20)
-            self.assertGreaterEqual(len(at_tab1.text_input), 1)
-            tok1 = at_tab1.session_state["auth_token"]
+            # 3. Revoked or expired server-side session MUST NOT silently re-issue even if st.user.is_logged_in is True
+            with (
+                patch.dict(os.environ, {"NEXAQUERY_WORKSPACE_DB_PATH": ws_file}),
+                patch("streamlit.secrets", sec),
+                patch("auth.get_auth_service", return_value=svc),
+                patch("workspace_store.create_shared_store_from_env", return_value=None),
+                patch("streamlit.user", student_user),
+            ):
+                at_tab1 = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_tab1.run(timeout=20)
+                self.assertGreaterEqual(len(at_tab1.text_input), 1)
+                tok1 = at_tab1.session_state["auth_token"]
 
-            at_tab2 = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_tab2.run(timeout=20)
-            self.assertGreaterEqual(len(at_tab2.text_input), 1)
-            tok2 = at_tab2.session_state["auth_token"]
-            self.assertNotEqual(tok1, tok2)
+                at_tab2 = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_tab2.run(timeout=20)
+                self.assertGreaterEqual(len(at_tab2.text_input), 1)
+                tok2 = at_tab2.session_state["auth_token"]
+                self.assertNotEqual(tok1, tok2)
 
-            # Revoke tab1's server-side session while st.user.is_logged_in stays True
-            svc.logout(tok1)
-            at_tab1.run(timeout=20)
-            self.assertEqual(len(at_tab1.text_input), 0)
-            self.assertTrue(at_tab1.session_state["_oidc_session_terminated"])
-            self.assertNotIn("auth_token", at_tab1.session_state)
+                # Revoke tab1's server-side session while st.user.is_logged_in stays True
+                svc.logout(tok1)
+                at_tab1.run(timeout=20)
+                self.assertEqual(len(at_tab1.text_input), 0)
+                self.assertTrue(at_tab1.session_state["_oidc_session_terminated"])
+                self.assertNotIn("auth_token", at_tab1.session_state)
 
-            # Tab2 remains independently valid until revoked/expired
-            at_tab2.run(timeout=20)
-            self.assertGreaterEqual(len(at_tab2.text_input), 1)
+                # Tab2 remains independently valid until revoked/expired
+                at_tab2.run(timeout=20)
+                self.assertGreaterEqual(len(at_tab2.text_input), 1)
 
     def test_05_grounded_retrieval_pricing_rejection_and_extractive_fallback(self) -> None:
         os.environ["NEXAQUERY_DEPLOYMENT_PROFILE"] = "streamlit_cloud"
@@ -868,35 +877,39 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         sec = self._valid_secrets()
         sec["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
         from streamlit.testing.v1 import AppTest
-        for claims, expect_user_admin, expect_feedback_review, expect_restricted_badge in (
-            ({"sub": "auth0|adm", "https://nexaquery.app/roles": ["Admin"]}, True, True, False),
-            ({"sub": "auth0|lec", "https://nexaquery.app/roles": ["Lecturer"]}, False, True, False),
-            ({"sub": "auth0|stu", "https://nexaquery.app/roles": ["Student"]}, False, False, False),
-            ({"sub": "auth0|defmiss", "email": "admin@example.com"}, False, False, True),
-            ({"sub": "auth0|defemp", "https://nexaquery.app/roles": []}, False, False, True),
-        ):
-            with (
-                patch.dict(os.environ, {"NEXAQUERY_PUBLIC_GUEST_MODE": "false"}),
-                patch("streamlit.secrets", sec),
-                patch("auth.get_auth_service", return_value=svc),
-                patch("streamlit.user", _FakeStUser(True, claims)),
+        import tempfile
+        with tempfile.TemporaryDirectory() as ws_tmp13:
+            ws_f13 = str(Path(ws_tmp13) / "t13_ws.db")
+            for claims, expect_user_admin, expect_feedback_review, expect_restricted_badge in (
+                ({"sub": "auth0|adm", "https://nexaquery.app/roles": ["Admin"]}, True, True, False),
+                ({"sub": "auth0|lec", "https://nexaquery.app/roles": ["Lecturer"]}, False, True, False),
+                ({"sub": "auth0|stu", "https://nexaquery.app/roles": ["Student"]}, False, False, False),
+                ({"sub": "auth0|defmiss", "email": "admin@example.com"}, False, False, True),
+                ({"sub": "auth0|defemp", "https://nexaquery.app/roles": []}, False, False, True),
             ):
-                at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-                at.run(timeout=20)
-                self.assertEqual(len(at.error), 0)
-                self.assertGreaterEqual(len(at.text_input), 1)
-                admin_btns = [b for b in at.button if getattr(b, "key", "") == "btn_run_recovery"]
-                review_exps = [e for e in at.expander if "Human Review Summary" in getattr(e, "label", "")]
-                captions_txt = " ".join(c.value for c in at.caption)
-                self.assertEqual(len(admin_btns), 1 if expect_user_admin else 0)
-                if expect_feedback_review:
-                    self.assertGreaterEqual(len(review_exps), 1)
-                else:
-                    self.assertEqual(len(review_exps), 0)
-                if expect_restricted_badge:
-                    self.assertIn("restricted default access", captions_txt)
-                    self.assertIn("student", captions_txt)
-                self.assertNotIn("admin@example.com", captions_txt)
+                with (
+                    patch.dict(os.environ, {"NEXAQUERY_PUBLIC_GUEST_MODE": "false", "NEXAQUERY_WORKSPACE_DB_PATH": ws_f13}),
+                    patch("streamlit.secrets", sec),
+                    patch("auth.get_auth_service", return_value=svc),
+                    patch("workspace_store.create_shared_store_from_env", return_value=None),
+                    patch("streamlit.user", _FakeStUser(True, claims)),
+                ):
+                    at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                    at.run(timeout=20)
+                    self.assertEqual(len(at.error), 0)
+                    self.assertGreaterEqual(len(at.text_input), 1)
+                    admin_btns = [b for b in at.button if getattr(b, "key", "") == "btn_run_recovery"]
+                    review_exps = [e for e in at.expander if "Human Review Summary" in getattr(e, "label", "")]
+                    captions_txt = " ".join(c.value for c in at.caption)
+                    self.assertEqual(len(admin_btns), 1 if expect_user_admin else 0)
+                    if expect_feedback_review:
+                        self.assertGreaterEqual(len(review_exps), 1)
+                    else:
+                        self.assertEqual(len(review_exps), 0)
+                    if expect_restricted_badge:
+                        self.assertIn("restricted default access", captions_txt)
+                        self.assertIn("student", captions_txt)
+                    self.assertNotIn("admin@example.com", captions_txt)
 
         # 5. Auth0 Action JS file enforces event.authorization.roles -> both ID and Access token arrays
         js_text = (ROOT / "deploy" / "streamlit_cloud" / "auth0_post_login_action.js").read_text(encoding="utf-8")
@@ -947,63 +960,65 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         sec = self._valid_secrets()
         sec["NEXAQUERY_PUBLIC_GUEST_MODE"] = "true"
 
-        # 1. Anonymous visitor opens public URL -> reaches UI directly WITHOUT Auth0 redirect
-        with (
-            patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "true"}),
-            patch("streamlit.secrets", sec),
-            patch("auth.get_auth_service", return_value=svc),
-            patch("streamlit.user", _FakeStUser(False)),
-            patch("streamlit.login") as mock_login,
-        ):
-            self.assertTrue(is_public_guest_mode_enabled())
-            at_guest = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_guest.run(timeout=20)
-            self.assertFalse(at_guest.exception)
-            self.assertEqual(len(at_guest.error), 0)
-            self.assertFalse(mock_login.called)
-            login_btns = [b for b in at_guest.button if getattr(b, "key", "") == "btn_native_oidc_login"]
-            self.assertEqual(len(login_btns), 0)
+        import tempfile
+        with tempfile.TemporaryDirectory() as ws_tmp14:
+            ws_f14 = str(Path(ws_tmp14) / "t14_ws.db")
+            # 1. Anonymous visitor opens public URL -> reaches UI directly WITHOUT Auth0 redirect
+            with (
+                patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "true", "NEXAQUERY_WORKSPACE_DB_PATH": ws_f14}),
+                patch("streamlit.secrets", sec),
+                patch("auth.get_auth_service", return_value=svc),
+                patch("workspace_store.create_shared_store_from_env", return_value=None),
+                patch("streamlit.user", _FakeStUser(False)),
+                patch("streamlit.login") as mock_login,
+            ):
+                self.assertTrue(is_public_guest_mode_enabled())
+                at_guest = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_guest.run(timeout=20)
+                self.assertFalse(at_guest.exception)
+                self.assertEqual(len(at_guest.error), 0)
+                self.assertFalse(mock_login.called)
+                login_btns = [b for b in at_guest.button if getattr(b, "key", "") == "btn_native_oidc_login"]
+                self.assertEqual(len(login_btns), 0)
 
-            # Main interface & public chat input render cleanly
-            self.assertGreaterEqual(len(at_guest.text_input), 1)
-            captions = " ".join(c.value for c in at_guest.caption)
-            self.assertIn("Public Guest Mode", captions)
-            self.assertIn("Role: `student`", captions)
+                # Main interface & public chat input render cleanly
+                self.assertGreaterEqual(len(at_guest.text_input), 1)
+                captions = " ".join(c.value for c in at_guest.caption)
+                self.assertIn("Public Guest Mode", captions)
+                self.assertIn("Role: `student`", captions)
 
-            # Guest gets strict STUDENT role and cannot access USER_ADMIN / FEEDBACK_REVIEW / DIAGNOSTICS_VIEW
-            guest_tok = at_guest.session_state["auth_token"]
-            guest_sess = svc.validate_session(guest_tok)
-            self.assertEqual(guest_sess.role, Role.STUDENT)
-            self.assertTrue(guest_sess.username.startswith("guest-"))
-            self.assertEqual(svc.authorize(guest_tok, Permission.QUERY_SUBMIT).role, Role.STUDENT)
-            self.assertEqual(svc.authorize(guest_tok, Permission.DATA_ACCESS).role, Role.STUDENT)
-            for forbidden_perm in (Permission.USER_ADMIN, Permission.FEEDBACK_REVIEW, Permission.DIAGNOSTICS_VIEW):
-                with self.assertRaises(AuthError):
-                    svc.authorize(guest_tok, forbidden_perm)
+                # Guest gets strict STUDENT role and cannot access USER_ADMIN / FEEDBACK_REVIEW / DIAGNOSTICS_VIEW
+                guest_tok = at_guest.session_state["auth_token"]
+                guest_sess = svc.validate_session(guest_tok)
+                self.assertEqual(guest_sess.role, Role.STUDENT)
+                self.assertTrue(guest_sess.username.startswith("guest-"))
+                self.assertEqual(svc.authorize(guest_tok, Permission.QUERY_SUBMIT).role, Role.STUDENT)
+                self.assertEqual(svc.authorize(guest_tok, Permission.DATA_ACCESS).role, Role.STUDENT)
+                for forbidden_perm in (Permission.USER_ADMIN, Permission.FEEDBACK_REVIEW, Permission.DIAGNOSTICS_VIEW):
+                    with self.assertRaises(AuthError):
+                        svc.authorize(guest_tok, forbidden_perm)
 
-            # Privileged UI panels & custom DB form must NOT be rendered for guests
-            self.assertEqual([b for b in at_guest.button if getattr(b, "key", "") == "btn_run_recovery"], [])
-            self.assertEqual(
-                [e for e in at_guest.expander if "Human Review Summary" in getattr(e, "label", "")],
-                [],
-            )
-            self.assertEqual(
-                [e for e in at_guest.expander if "Diagnostics & Execution Details" in getattr(e, "label", "")],
-                [],
-            )
-            info_txt = " ".join(i.value for i in at_guest.info)
-            self.assertIn("Custom external database registration is disabled in Public Guest Mode", info_txt)
+                # Privileged UI panels & custom DB form must NOT be rendered for guests
+                self.assertEqual([b for b in at_guest.button if getattr(b, "key", "") == "btn_run_recovery"], [])
+                self.assertEqual(
+                    [e for e in at_guest.expander if "Human Review Summary" in getattr(e, "label", "")],
+                    [],
+                )
+                self.assertEqual(
+                    [e for e in at_guest.expander if "Diagnostics & Execution Details" in getattr(e, "label", "")],
+                    [],
+                )
+                info_txt = " ".join(i.value for i in at_guest.info)
+                self.assertIn("Custom external database registration is disabled in Public Guest Mode", info_txt)
 
-            # Permitted public EC2 pricing query works cleanly as guest
-            at_guest.text_input(key="input").set_value("What is the hourly price of t3.micro?").run(timeout=20)
-            self.assertFalse(at_guest.exception)
-            self.assertEqual(at_guest.session_state["last_route"], "DATABASE")
-            self.assertIn("0.0104", " ".join(at_guest.session_state["answers"]))
+                # Permitted public EC2 pricing query works cleanly as guest
+                at_guest.text_input(key="input").set_value("What is the hourly price of t3.micro?").run(timeout=20)
+                self.assertFalse(at_guest.exception)
+                self.assertEqual(at_guest.session_state["last_route"], "DATABASE")
+                self.assertIn("0.0104", " ".join(at_guest.session_state["answers"]))
 
-            # 2. Cross-user workspace & private data isolation for ephemeral guest identity
-            import tempfile
-            with tempfile.TemporaryDirectory() as tmpdir:
-                ws_store = WorkspaceStore(db_path=Path(tmpdir) / "ws.db")
+                # 2. Cross-user workspace & private data isolation for ephemeral guest identity
+                ws_store = WorkspaceStore(db_path=Path(ws_tmp14) / "ws.db")
                 priv_ws = ws_store.create_workspace("auth0|private_admin", "Private Admin WS")
                 priv_conv = ws_store.create_conversation("auth0|private_admin", priv_ws["workspace_id"], title="Secret Notes")
                 ws_store.append_message("auth0|private_admin", priv_conv["conversation_id"], "user", "internal memo")
@@ -1011,29 +1026,31 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
                 with self.assertRaises(WorkspaceAccessError):
                     ws_store.list_conversations(guest_sess.username, priv_ws["workspace_id"])
 
-        # 3. Switching NEXAQUERY_PUBLIC_GUEST_MODE=false immediately restores mandatory Auth0 + admin RBAC
-        sec_restored = {**sec, "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}
-        with (
-            patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}),
-            patch("streamlit.secrets", sec_restored),
-            patch("auth.get_auth_service", return_value=svc),
-            patch("streamlit.user", _FakeStUser(False)),
-        ):
-            self.assertFalse(is_public_guest_mode_enabled())
-            at_locked = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_locked.run(timeout=20)
-            self.assertEqual(len(at_locked.chat_input), 0)
-            self.assertEqual(len([b for b in at_locked.button if getattr(b, "key", "") == "btn_native_oidc_login"]), 1)
+            # 3. Switching NEXAQUERY_PUBLIC_GUEST_MODE=false immediately restores mandatory Auth0 + admin RBAC
+            sec_restored = {**sec, "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}
+            with (
+                patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false", "NEXAQUERY_WORKSPACE_DB_PATH": ws_f14}),
+                patch("streamlit.secrets", sec_restored),
+                patch("auth.get_auth_service", return_value=svc),
+                patch("workspace_store.create_shared_store_from_env", return_value=None),
+                patch("streamlit.user", _FakeStUser(False)),
+            ):
+                self.assertFalse(is_public_guest_mode_enabled())
+                at_locked = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_locked.run(timeout=20)
+                self.assertEqual(len(at_locked.chat_input), 0)
+                self.assertEqual(len([b for b in at_locked.button if getattr(b, "key", "") == "btn_native_oidc_login"]), 1)
 
-        with (
-            patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}),
-            patch("streamlit.secrets", sec_restored),
-            patch("auth.get_auth_service", return_value=svc),
-            patch("streamlit.user", _FakeStUser(True, {"sub": "auth0|adm", "https://nexaquery.app/roles": ["admin"]})),
-        ):
-            at_adm = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
-            at_adm.run(timeout=20)
-            self.assertEqual(len([b for b in at_adm.button if getattr(b, "key", "") == "btn_run_recovery"]), 1)
+            with (
+                patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false", "NEXAQUERY_WORKSPACE_DB_PATH": ws_f14}),
+                patch("streamlit.secrets", sec_restored),
+                patch("auth.get_auth_service", return_value=svc),
+                patch("workspace_store.create_shared_store_from_env", return_value=None),
+                patch("streamlit.user", _FakeStUser(True, {"sub": "auth0|adm", "https://nexaquery.app/roles": ["admin"]})),
+            ):
+                at_adm = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_adm.run(timeout=20)
+                self.assertEqual(len([b for b in at_adm.button if getattr(b, "key", "") == "btn_run_recovery"]), 1)
 
         # 4. AWS mode ALWAYS fails closed even when public guest mode is enabled
         with patch.dict(

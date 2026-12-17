@@ -228,6 +228,7 @@ class S3ObjectStorageProvider(ObjectStorageProvider):
         *,
         s3_client: Any = None,
         region_name: Optional[str] = None,
+        server_side_encryption: Optional[str] = None,
     ) -> None:
         self.bucket_name = (
             bucket_name or os.environ.get("NEXAQUERY_S3_BUCKET") or ""
@@ -236,6 +237,8 @@ class S3ObjectStorageProvider(ObjectStorageProvider):
             raise ObjectStorageError("AWS S3 bucket is not configured (NEXAQUERY_S3_BUCKET).")
         self._s3_client = s3_client
         self._region_name = (region_name or os.environ.get("AWS_REGION") or "").strip() or None
+        sse_val = server_side_encryption if server_side_encryption is not None else os.environ.get("NEXAQUERY_S3_SSE", "")
+        self.server_side_encryption = str(sse_val).strip() or None
 
     def _client(self):
         if self._s3_client is None:
@@ -261,13 +264,21 @@ class S3ObjectStorageProvider(ObjectStorageProvider):
         digest = _sha256_hex(data)
         doc_id = str(document_id or f"s3-{uuid.uuid4().hex[:12]}")
         s3_meta = {"document_id": doc_id, "sha256": digest, **{str(k): str(v) for k, v in (metadata or {}).items()}}
-        resp = self._client().put_object(
-            Bucket=self.bucket_name,
-            Key=norm_key,
-            Body=data,
-            ContentType=content_type,
-            Metadata=s3_meta,
-        )
+        put_kwargs: Dict[str, Any] = {
+            "Bucket": self.bucket_name,
+            "Key": norm_key,
+            "Body": data,
+            "ContentType": content_type,
+            "Metadata": s3_meta,
+        }
+        if self.server_side_encryption:
+            put_kwargs["ServerSideEncryption"] = self.server_side_encryption
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            resp = self._client().put_object(**put_kwargs)
+        except (ClientError, BotoCoreError) as exc:
+            raise ObjectStorageError(f"S3 upload failed ({type(exc).__name__}).") from exc
         return {
             "key": norm_key,
             "bucket": self.bucket_name,

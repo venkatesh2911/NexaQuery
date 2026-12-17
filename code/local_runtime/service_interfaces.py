@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import sys
@@ -131,6 +132,21 @@ class LocalOllamaModelProvider(ModelProvider):
         }
 
 
+def _read_cdk_configured_model_id() -> str:
+    """Load configured default Bedrock model ID from cdk.json without hardcoding in code."""
+    cdk_path = PROJECT_ROOT / "cdk.json"
+    try:
+        data = json.loads(cdk_path.read_text(encoding="utf-8"))
+        return str(
+            ((data.get("context") or {}).get("config") or {})
+            .get("models", {})
+            .get("bedrock_agent_foundation_model")
+            or ""
+        ).strip()
+    except Exception:
+        return ""
+
+
 class BedrockModelProvider(ModelProvider):
     """Profile B Amazon Bedrock Converse model provider (never substitutes local Ollama)."""
 
@@ -144,10 +160,25 @@ class BedrockModelProvider(ModelProvider):
         model_id: Optional[str] = None,
         bedrock_runtime_client: Any = None,
         region_name: Optional[str] = None,
+        require_env_model: bool = False,
     ) -> None:
-        self.model_id = (
-            model_id or os.environ.get("BEDROCK_MODEL_ID") or "us.anthropic.claude-opus-4-8"
+        resolved = (
+            model_id
+            or os.environ.get("BEDROCK_MODEL_ID")
+            or os.environ.get("NEXAQUERY_BEDROCK_MODEL_ID")
+            or ""
         ).strip()
+        if not resolved:
+            if require_env_model:
+                raise AWSNotConfiguredError(
+                    "BEDROCK_MODEL_ID is not configured (model IDs are never hardcoded)."
+                )
+            resolved = _read_cdk_configured_model_id()
+        if not resolved:
+            raise AWSNotConfiguredError(
+                "BEDROCK_MODEL_ID is not configured and no cdk.json model configuration was found."
+            )
+        self.model_id = resolved
         self._client_obj = bedrock_runtime_client
         self._region_name = (region_name or os.environ.get("AWS_REGION") or "").strip() or None
 
@@ -170,7 +201,11 @@ class BedrockModelProvider(ModelProvider):
         model: Optional[str] = None,
         temperature: float = 0.2,
     ) -> Dict[str, Any]:
+        from botocore.exceptions import BotoCoreError, ClientError
+
         target_model = (model or self.model_id).strip()
+        if not target_model:
+            raise AWSNotConfiguredError("Bedrock modelId must not be empty.")
         messages = []
         for turn in conversation_history or []:
             role = "assistant" if str(turn.get("role", "")).lower() == "assistant" else "user"
@@ -179,11 +214,19 @@ class BedrockModelProvider(ModelProvider):
                 messages.append({"role": role, "content": [{"text": content}]})
         messages.append({"role": "user", "content": [{"text": str(prompt)}]})
 
-        resp = self._client().converse(
-            modelId=target_model,
-            messages=messages,
-            inferenceConfig={"maxTokens": 700, "temperature": float(temperature)},
-        )
+        try:
+            resp = self._client().converse(
+                modelId=target_model,
+                messages=messages,
+                inferenceConfig={"maxTokens": 700, "temperature": float(temperature)},
+            )
+        except ClientError as exc:
+            err = exc.response.get("Error") or {}
+            code = str(err.get("Code") or "ClientError")
+            raise RuntimeError(f"Bedrock Converse error ({code}): {err.get('Message') or type(exc).__name__}") from exc
+        except BotoCoreError as exc:
+            raise RuntimeError(f"Bedrock Converse transport error ({type(exc).__name__}).") from exc
+
         blocks = ((resp.get("output") or {}).get("message") or {}).get("content") or []
         text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip()
         return {
@@ -192,10 +235,60 @@ class BedrockModelProvider(ModelProvider):
             "provider_id": self.provider_id,
             "backend_label": self.backend_label,
             "is_live_aws": True,
+            "is_bedrock": True,
+            "fallback_used": False,
             "metadata": {
                 "usage": resp.get("usage") or {},
                 "stop_reason": resp.get("stopReason"),
             },
+        }
+
+    def generate_with_fallback(
+        self,
+        prompt: str,
+        *,
+        evidence_items: Optional[Sequence[Dict[str, Any]]] = None,
+        conversation_history: Optional[Sequence[Dict[str, str]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.2,
+    ) -> Dict[str, Any]:
+        """
+        Attempt Bedrock Converse inference and fall back safely to extractive evidence
+        summary on throttling, unavailable models, or permission errors.
+        Never labels fallback output as Bedrock inference.
+        """
+        try:
+            out = self.generate(
+                prompt,
+                conversation_history=conversation_history,
+                model=model,
+                temperature=temperature,
+            )
+            if out.get("answer"):
+                return out
+            reason = "Bedrock returned empty response content."
+        except Exception as exc:
+            reason = str(exc)
+
+        valid_lines = [
+            f"- {str(ev.get('content') or '').strip()} [{ev.get('evidence_id', 'ev')}]"
+            for ev in (evidence_items or [])
+            if str(ev.get("content") or "").strip()
+        ]
+        fallback_answer = (
+            f"Amazon Bedrock unavailable ({reason}); verified extractive summary:\n"
+            + ("\n".join(valid_lines[:6]) if valid_lines else "No validated evidence snippets available.")
+        )
+        return {
+            "answer": fallback_answer,
+            "model": None,
+            "provider_id": "extractive_fallback",
+            "backend_label": "Grounded Extractive Fallback (Not Bedrock)",
+            "is_live_aws": False,
+            "is_bedrock": False,
+            "fallback_used": True,
+            "fallback_reason": reason,
+            "metadata": {},
         }
 
 
@@ -475,12 +568,24 @@ class GlueSchemaCatalogProvider(SchemaCatalogProvider):
         *,
         glue_client: Any = None,
         region_name: Optional[str] = None,
+        allowed_tables: Optional[Sequence[str]] = None,
     ) -> None:
         self.database_name = (
             database_name or os.environ.get("GLUE_DATABASE_NAME") or "ec2_pricing"
         ).strip()
         self._glue_client = glue_client
         self._region_name = (region_name or os.environ.get("AWS_REGION") or "").strip() or None
+        env_allowed = (os.environ.get("GLUE_ALLOWED_TABLES") or "").strip()
+        if allowed_tables is not None:
+            self.allowed_tables: Optional[frozenset[str]] = frozenset(
+                str(t).strip().lower() for t in allowed_tables if str(t).strip()
+            )
+        elif env_allowed:
+            self.allowed_tables = frozenset(
+                t.strip().lower() for t in env_allowed.split(",") if t.strip()
+            )
+        else:
+            self.allowed_tables = None
 
     def _client(self):
         if self._glue_client is None:
@@ -499,8 +604,16 @@ class GlueSchemaCatalogProvider(SchemaCatalogProvider):
         user_id: Optional[str] = None,
         workspace_id: Optional[str] = None,
     ) -> List[str]:
-        resp = self._client().get_tables(DatabaseName=self.database_name)
-        return [t["Name"] for t in (resp.get("TableList") or []) if "Name" in t]
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            resp = self._client().get_tables(DatabaseName=self.database_name)
+        except (ClientError, BotoCoreError) as exc:
+            raise RuntimeError(f"Glue list_tables failed ({type(exc).__name__}).") from exc
+        names = [t["Name"] for t in (resp.get("TableList") or []) if "Name" in t]
+        if self.allowed_tables is not None:
+            names = [n for n in names if n.lower() in self.allowed_tables]
+        return names
 
     def get_table_schema(
         self,
@@ -510,7 +623,16 @@ class GlueSchemaCatalogProvider(SchemaCatalogProvider):
         workspace_id: Optional[str] = None,
         conn_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        resp = self._client().get_table(DatabaseName=self.database_name, Name=table_name)
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        if self.allowed_tables is not None and table_name.strip().lower() not in self.allowed_tables:
+            raise PermissionError(
+                f"Glue table '{table_name}' is not in the allowlisted tables."
+            )
+        try:
+            resp = self._client().get_table(DatabaseName=self.database_name, Name=table_name)
+        except (ClientError, BotoCoreError) as exc:
+            raise RuntimeError(f"Glue get_table failed ({type(exc).__name__}).") from exc
         tbl = resp.get("Table") or {}
         cols = ((tbl.get("StorageDescriptor") or {}).get("Columns")) or []
         return {
@@ -527,7 +649,12 @@ class GlueSchemaCatalogProvider(SchemaCatalogProvider):
         user_id: Optional[str] = None,
         workspace_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        db_resp = self._client().get_database(Name=self.database_name)
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            db_resp = self._client().get_database(Name=self.database_name)
+        except (ClientError, BotoCoreError) as exc:
+            raise RuntimeError(f"Glue get_database failed ({type(exc).__name__}).") from exc
         tbl_names = self.list_tables()
         return {
             "catalog_provider": self.provider_id,
@@ -588,10 +715,10 @@ class LocalSQLExecutionProvider(SQLExecutionProvider):
 
 
 class AthenaSQLExecutionProvider(SQLExecutionProvider):
-    """Profile B Amazon Athena + Action Lambda execution adapter."""
+    """Profile B Amazon Athena adapter (supports Action Lambda or direct boto3 Athena)."""
 
     provider_id = "aws_athena_action_lambda"
-    backend_label = "Amazon Athena via Guarded Action Lambda"
+    backend_label = "Amazon Athena via AthenaGuard"
     is_live_aws = True
 
     def __init__(
@@ -599,20 +726,47 @@ class AthenaSQLExecutionProvider(SQLExecutionProvider):
         action_lambda_name: Optional[str] = None,
         *,
         lambda_client: Any = None,
+        athena_client: Any = None,
+        database_name: Optional[str] = None,
+        workgroup: Optional[str] = None,
+        output_location: Optional[str] = None,
         guard: Optional[AthenaGuard] = None,
     ) -> None:
         self.action_lambda_name = (
             action_lambda_name or os.environ.get("ACTION_LAMBDA_NAME") or ""
         ).strip()
         self._lambda_client = lambda_client
+        self._athena_client = athena_client
+        self._database_name = (
+            database_name
+            or os.environ.get("GLUE_DATABASE_NAME")
+            or os.environ.get("TEXT2SQL_DATABASE")
+            or "ec2_pricing"
+        ).strip()
+        self._workgroup = (workgroup or os.environ.get("ATHENA_WORKGROUP") or "").strip()
+        self._output_location = (output_location or os.environ.get("ATHENA_OUTPUT_LOCATION") or "").strip()
         self._guard = guard or AthenaGuard()
 
     def validate_sql(self, sql: str, *, guard: Optional[AthenaGuard] = None) -> ValidationResult:
         return (guard or self._guard).validate_and_prepare(sql)
 
     def execute_query(self, sql: str, *, repair_fn: Any = None) -> Dict[str, Any]:
+        if self._athena_client is not None or (not self.action_lambda_name and self._workgroup):
+            from aws_integration import DirectAthenaExecutor
+
+            executor = DirectAthenaExecutor(
+                database_name=self._database_name,
+                workgroup=self._workgroup or "nexaquery-workgroup",
+                output_location=self._output_location,
+                guard=self._guard,
+                athena_client=self._athena_client,
+            )
+            return executor.execute_query(sql)
+
         if not self.action_lambda_name:
-            raise AWSNotConfiguredError("ACTION_LAMBDA_NAME is not configured for AWS Athena execution.")
+            raise AWSNotConfiguredError(
+                "Neither ACTION_LAMBDA_NAME nor ATHENA_WORKGROUP is configured for AWS Athena execution."
+            )
         import bedrock_orchestrator
 
         items, obs = bedrock_orchestrator.invoke_action_sql(

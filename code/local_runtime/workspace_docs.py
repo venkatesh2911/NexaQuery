@@ -317,18 +317,33 @@ class WorkspaceDocumentManager:
             chunks=chunks,
         )
         if self.object_store is not None:
+            ctype_map = {
+                "pdf": "application/pdf",
+                "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "txt": "text/plain; charset=utf-8",
+                "markdown": "text/markdown; charset=utf-8",
+                "csv": "text/csv; charset=utf-8",
+            }
             obj_key = f"workspaces/{workspace_id}/{saved['doc_id']}_{safe_name}"
-            obj_meta = self.object_store.put_object(
-                obj_key,
-                raw_bytes,
-                document_id=saved["doc_id"],
-                metadata={
-                    "workspace_id": workspace_id,
-                    "user_id": user_id,
-                    "filename": safe_name,
-                    "file_type": file_type,
-                },
-            )
+            try:
+                obj_meta = self.object_store.put_object(
+                    obj_key,
+                    raw_bytes,
+                    document_id=saved["doc_id"],
+                    content_type=ctype_map.get(file_type, "application/octet-stream"),
+                    metadata={
+                        "workspace_id": workspace_id,
+                        "user_hash": hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16],
+                        "filename": safe_name,
+                        "file_type": file_type,
+                    },
+                )
+            except Exception as exc:
+                # Never leave metadata orphaned if object storage upload (e.g., S3) fails
+                self.store.delete_document(user_id, workspace_id, saved["doc_id"])
+                raise DocumentIngestionError(
+                    f"Document object storage upload failed: {type(exc).__name__}."
+                ) from exc
             saved["object_storage_key"] = obj_meta.get("key")
             saved["object_storage_provider"] = obj_meta.get("storage_provider")
         return {
