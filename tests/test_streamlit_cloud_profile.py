@@ -1050,6 +1050,201 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             self.assertEqual(len(at_aws.chat_input), 0)
             self.assertGreaterEqual(len(at_aws.error), 1)
 
+    def test_15_neon_pooler_stale_connection_autocommit_guest_persistence_and_safe_failure(self) -> None:
+        import psycopg
+        from psycopg.rows import dict_row
+        import shared_store
+
+        class _TxCursor:
+            def __init__(self, conn) -> None:
+                self._conn = conn
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, sql, params=None) -> None:
+                sql_str = str(sql)
+                if self._conn.fail_on_set_local and "SET LOCAL statement_timeout" in sql_str:
+                    raise psycopg.OperationalError(
+                        "SSL connection has been closed unexpectedly SecretNeonPw99"
+                    )
+                if "SET LOCAL statement_timeout" in sql_str and self._conn.autocommit:
+                    raise RuntimeError("SET LOCAL executed with autocommit=True")
+                self._conn.sql_log.append((sql_str, params))
+
+            def fetchone(self):
+                return (3,)
+
+            def fetchall(self):
+                return []
+
+        class _TxConn:
+            def __init__(self, *, fail_on_set_local: bool = False, autocommit: bool = False) -> None:
+                self.closed = False
+                self.broken = False
+                self.autocommit = autocommit
+                self.row_factory = None
+                self.fail_on_set_local = fail_on_set_local
+                self.sql_log = []
+                self.commits = 0
+                self.rollbacks = 0
+
+            def cursor(self):
+                return _TxCursor(self)
+
+            def execute(self, sql, params=None):
+                self.sql_log.append((str(sql), params))
+                return self
+
+            def commit(self) -> None:
+                self.commits += 1
+
+            def rollback(self) -> None:
+                self.rollbacks += 1
+
+            def close(self) -> None:
+                self.closed = True
+
+        pooler_dsn = (
+            "postgresql://neondb_owner:SecretNeonPw99@"
+            "ep-demo-pooler.us-east-2.aws.neon.tech/neondb"
+        )
+        connect_calls = []
+        created_conns = []
+        attempt_state = {"n": 0}
+
+        def _fake_connect_with_recovery(dsn, **kwargs):
+            connect_calls.append((dsn, kwargs))
+            attempt_state["n"] += 1
+            if attempt_state["n"] == 1:
+                raise psycopg.OperationalError("connection timeout during scale-to-zero wake")
+            # Second fresh connection starts with autocommit=True to verify reset before SET LOCAL
+            conn = _TxConn(autocommit=(attempt_state["n"] >= 3))
+            created_conns.append(conn)
+            return conn
+
+        with (
+            patch.object(shared_store.psycopg, "connect", side_effect=_fake_connect_with_recovery),
+            patch("shared_store.time.sleep"),
+        ):
+            store = shared_store.PostgresSharedStore(pooler_dsn)
+            try:
+                # 1. Verify -pooler flags, timeout, no startup options, and cold-wake retry succeeded
+                self.assertEqual(attempt_state["n"], 2)
+                dsn_used, kwargs_used = connect_calls[1]
+                self.assertIn("sslmode=require", dsn_used)
+                self.assertNotIn("options", kwargs_used)
+                self.assertIsNone(kwargs_used.get("prepare_threshold"))
+                self.assertEqual(kwargs_used.get("connect_timeout"), 10)
+                self.assertFalse(kwargs_used.get("autocommit"))
+
+                # 2. Replace pooled socket with a silently dead socket failing at SET LOCAL (shared_store:376)
+                while True:
+                    try:
+                        store._pool.get_nowait()
+                    except Exception:
+                        break
+                stale_conn = _TxConn(fail_on_set_local=True)
+                store._pool.put_nowait((stale_conn, shared_store.time.monotonic()))
+
+                store.save_session(
+                    session_id="sess-guest-1",
+                    username="guest-abc123",
+                    role="student",
+                    issued_at=1000.0,
+                    expires_at=4600.0,
+                )
+                self.assertTrue(stale_conn.closed)
+                self.assertEqual(attempt_state["n"], 3)
+                fresh_conn = created_conns[-1]
+                self.assertFalse(fresh_conn.autocommit)
+                self.assertEqual(fresh_conn.commits, 1)
+                self.assertTrue(
+                    any("SET LOCAL statement_timeout = 5000;" in sql for sql, _ in fresh_conn.sql_log)
+                )
+                self.assertTrue(
+                    any("INSERT INTO shared_sessions" in sql for sql, _ in fresh_conn.sql_log)
+                )
+
+                # 3. Verify WorkspaceStore compatibility: ensure_schema() + _connect() sets/restores dict_row
+                store.ensure_schema()
+                seen_factories = []
+                with store._connect() as wconn:
+                    seen_factories.append(wconn.row_factory)
+                self.assertEqual(seen_factories[0], dict_row)
+                self.assertIsNone(fresh_conn.row_factory)
+            finally:
+                store.close()
+
+        # 4. Stateful persistence test: guest STUDENT + existing ADMIN isolation
+        import secrets
+        from auth import AuthError, AuthService, Permission, Role, reset_auth_service_for_tests
+        from streamlit.testing.v1 import AppTest
+
+        class _MemSharedStore:
+            def __init__(self) -> None:
+                self.sessions = {}
+
+            def save_session(self, **kw) -> None:
+                self.sessions[kw["session_id"]] = dict(kw, revoked=False)
+
+            def get_session(self, session_id: str):
+                return self.sessions.get(session_id)
+
+            def revoke_session(self, session_id: str, revoked_at: float) -> bool:
+                rec = self.sessions.get(session_id)
+                if not rec:
+                    return False
+                rec["revoked"] = True
+                return True
+
+        mem_store = _MemSharedStore()
+        auth_svc = AuthService(session_secret=secrets.token_bytes(32), shared_store=mem_store)
+        admin_tok = auth_svc.issue_external_session("auth0|admin-user", Role.ADMIN)
+        guest_tok = auth_svc.issue_external_session("guest-isolation1", Role.STUDENT)
+        self.assertEqual(auth_svc.validate_session(admin_tok).role, Role.ADMIN)
+        self.assertEqual(auth_svc.validate_session(guest_tok).role, Role.STUDENT)
+        with self.assertRaises(AuthError):
+            auth_svc.authorize(guest_tok, Permission.USER_ADMIN)
+        self.assertEqual(len(mem_store.sessions), 2)
+
+        # 5. PostgreSQL unavailable when Neon IS configured fails safely without secret leakage or SQLite fallback
+        def _always_fail_connect(dsn, **kwargs):
+            raise psycopg.OperationalError(
+                "password authentication failed for neondb_owner SecretNeonPw99"
+            )
+
+        reset_auth_service_for_tests()
+        try:
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "STREAMLIT_SHARING_MODE": "streamlit",
+                        "NEXAQUERY_PUBLIC_GUEST_MODE": "true",
+                        "NEXAQUERY_DATABASE_URL": pooler_dsn,
+                        "NEXAQUERY_SESSION_SECRET": secrets.token_urlsafe(36),
+                    },
+                ),
+                patch("streamlit.secrets", {}),
+                patch.object(shared_store.psycopg, "connect", side_effect=_always_fail_connect),
+            ):
+                at_fail = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at_fail.run(timeout=60)
+                self.assertFalse(at_fail.exception)
+                self.assertGreaterEqual(len(at_fail.error), 1)
+                err_text = " ".join(e.value for e in at_fail.error)
+                self.assertIn("PostgreSQL persistence is unavailable", err_text)
+                self.assertNotIn("SecretNeonPw99", err_text)
+                self.assertNotIn(pooler_dsn, err_text)
+                self.assertNotIn("auth_token", at_fail.session_state)
+                self.assertEqual(len(at_fail.text_input), 0)
+        finally:
+            reset_auth_service_for_tests()
+
 
 if __name__ == "__main__":
     unittest.main()

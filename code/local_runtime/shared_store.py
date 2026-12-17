@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import psycopg
 
@@ -288,8 +288,9 @@ class PostgresSharedStore:
         *,
         min_pool_size: int = 1,
         max_pool_size: int = 5,
-        connect_timeout_seconds: int = 5,
+        connect_timeout_seconds: int = 10,
         statement_timeout_ms: int = 5000,
+        max_idle_seconds: float = 45.0,
     ) -> None:
         if not dsn or not dsn.strip():
             raise PersistenceConfigError("PostgreSQL DSN must not be empty.")
@@ -301,7 +302,8 @@ class PostgresSharedStore:
         self._min_pool = max(1, min(int(min_pool_size), self._max_pool))
         self._connect_timeout = max(1, int(connect_timeout_seconds))
         self._statement_timeout_ms = max(500, int(statement_timeout_ms))
-        self._pool: queue.LifoQueue[psycopg.Connection[Any]] = queue.LifoQueue(maxsize=self._max_pool)
+        self._max_idle_seconds = max(1.0, float(max_idle_seconds))
+        self._pool: queue.LifoQueue[Any] = queue.LifoQueue(maxsize=self._max_pool)
         self._lock = threading.Lock()
         self._closed = False
 
@@ -341,58 +343,165 @@ class PostgresSharedStore:
         first_line = msg.splitlines()[0].strip() if msg else ""
         return first_line[:180]
 
+    def _raise_unavailable(self, exc: Exception) -> None:
+        detail = self.redact_postgres_error(exc, self._dsn)
+        parsed = urlparse(self._dsn)
+        for secret_part in (parsed.password, unquote(parsed.password or "")):
+            if secret_part and len(secret_part) >= 3:
+                detail = detail.replace(secret_part, "[REDACTED]")
+        suffix = f": {detail}" if detail else ""
+        raise PersistenceUnavailableError(
+            f"Unable to connect to PostgreSQL ({type(exc).__name__}){suffix}."
+        ) from exc
+
     def _new_connection(self) -> psycopg.Connection[Any]:
         normalized_dsn = self._normalize_postgres_dsn(self._dsn)
+        parsed = urlparse(normalized_dsn)
+        host = (parsed.hostname or "").lower()
+        # Never pass PgBouncer-rejected startup options (-c statement_timeout=...) in connect();
+        # apply statement_timeout safely per transaction via SET LOCAL inside _connection().
+        connect_kwargs: Dict[str, Any] = {
+            "connect_timeout": self._connect_timeout,
+            "autocommit": False,
+        }
+        # Neon -pooler endpoints route through PgBouncer transaction pooling, where
+        # server-side prepared statements can collide across backend sessions.
+        if "-pooler" in host:
+            connect_kwargs["prepare_threshold"] = None
+
+        last_exc: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                return psycopg.connect(normalized_dsn, **connect_kwargs)
+            except psycopg.OperationalError as exc:
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(0.3)
+                    continue
+                self._raise_unavailable(exc)
+            except psycopg.Error as exc:
+                self._raise_unavailable(exc)
+        if last_exc is not None:  # pragma: no cover - defensive
+            self._raise_unavailable(last_exc)
+        raise PersistenceUnavailableError("Unable to connect to PostgreSQL.")
+
+    def _is_connection_usable(
+        self, conn: Any, *, pooled_at: Optional[float] = None
+    ) -> bool:
+        if conn is None:
+            return False
+        if getattr(conn, "closed", False) or getattr(conn, "broken", False):
+            return False
+        if pooled_at is not None and (time.monotonic() - pooled_at) > self._max_idle_seconds:
+            return False
+        info = getattr(conn, "info", None)
+        tx_status = getattr(info, "transaction_status", None) if info is not None else None
+        pq_mod = getattr(psycopg, "pq", None)
+        tx_enum = getattr(pq_mod, "TransactionStatus", None) if pq_mod is not None else None
+        if tx_enum is not None and tx_status == getattr(tx_enum, "INERROR", None):
+            return False
+        return True
+
+    def _close_quietly(self, conn: Any) -> None:
+        if conn is None:
+            return
         try:
-            # Never pass PgBouncer-rejected startup options (-c statement_timeout=...) in connect();
-            # apply statement_timeout safely per transaction via SET LOCAL inside _connection().
-            return psycopg.connect(
-                normalized_dsn,
-                connect_timeout=self._connect_timeout,
-                autocommit=False,
+            conn.close()
+        except Exception:
+            pass
+
+    def _begin_statement_timeout_tx(self, conn: Any) -> None:
+        # SET LOCAL only applies inside a transaction block; ensure autocommit is off.
+        if getattr(conn, "autocommit", False):
+            conn.autocommit = False
+        with conn.cursor() as _cur:
+            _cur.execute(
+                f"SET LOCAL statement_timeout = {int(self._statement_timeout_ms)};"
             )
-        except psycopg.Error as exc:
-            detail = self.redact_postgres_error(exc, self._dsn)
-            suffix = f": {detail}" if detail else ""
-            raise PersistenceUnavailableError(
-                f"Unable to connect to PostgreSQL ({type(exc).__name__}){suffix}."
-            ) from exc
 
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
         if self._closed:
             raise PersistenceUnavailableError("Shared store is closed.")
         conn: Optional[psycopg.Connection[Any]] = None
+        from_pool = False
         try:
-            conn = self._pool.get_nowait()
-            if conn.closed:
-                conn = None
+            item = self._pool.get_nowait()
+            cand, pooled_at = item if isinstance(item, tuple) else (item, None)
+            if self._is_connection_usable(cand, pooled_at=pooled_at):
+                conn = cand
+                from_pool = True
+            else:
+                self._close_quietly(cand)
         except queue.Empty:
             conn = None
+
         if conn is None:
             conn = self._new_connection()
+            from_pool = False
+
         try:
-            with conn.cursor() as _cur:
-                _cur.execute(
-                    f"SET LOCAL statement_timeout = {int(self._statement_timeout_ms)};"
-                )
+            self._begin_statement_timeout_tx(conn)
+        except (psycopg.OperationalError, psycopg.InterfaceError, OSError) as exc:
+            self._close_quietly(conn)
+            if not from_pool:
+                self._raise_unavailable(exc)
+            # Evict stale pooled socket (e.g., Neon scale-to-zero / PgBouncer idle close)
+            # and retry once on a fresh connection.
+            conn = self._new_connection()
+            try:
+                self._begin_statement_timeout_tx(conn)
+            except (psycopg.Error, OSError) as retry_exc:
+                self._close_quietly(conn)
+                self._raise_unavailable(retry_exc)
+        except (psycopg.Error, OSError) as exc:
+            self._close_quietly(conn)
+            self._raise_unavailable(exc)
+
+        conn_failed = False
+        try:
             yield conn
             conn.commit()
+        except (psycopg.Error, OSError) as exc:
+            conn_failed = True
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            self._raise_unavailable(exc)
         except Exception:
+            conn_failed = True
             try:
                 conn.rollback()
             except Exception:
                 pass
             raise
         finally:
-            if not conn.closed and not self._closed:
+            if not conn_failed and not self._closed and self._is_connection_usable(conn):
                 try:
-                    self._pool.put_nowait(conn)
+                    self._pool.put_nowait((conn, time.monotonic()))
                 except queue.Full:
-                    conn.close()
+                    self._close_quietly(conn)
             else:
+                self._close_quietly(conn)
+
+    def ensure_schema(self) -> None:
+        """Compatibility alias for WorkspaceStore schema initialization."""
+        self.apply_migrations()
+
+    @contextmanager
+    def _connect(self) -> Iterator[psycopg.Connection[Any]]:
+        """Yield a pooled dict_row connection for WorkspaceStore SQL queries."""
+        from psycopg.rows import dict_row
+
+        with self._connection() as conn:
+            prev_row_factory = getattr(conn, "row_factory", None)
+            conn.row_factory = dict_row
+            try:
+                yield conn
+            finally:
                 try:
-                    conn.close()
+                    conn.row_factory = prev_row_factory
                 except Exception:
                     pass
 
@@ -400,8 +509,9 @@ class PostgresSharedStore:
         self._closed = True
         while True:
             try:
-                conn = self._pool.get_nowait()
-                conn.close()
+                item = self._pool.get_nowait()
+                conn = item[0] if isinstance(item, tuple) else item
+                self._close_quietly(conn)
             except queue.Empty:
                 break
 

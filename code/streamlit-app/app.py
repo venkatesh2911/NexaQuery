@@ -38,6 +38,19 @@ from auth import (  # noqa: E402
     is_auth_required,
     verify_cloud_identity,
 )
+from shared_store import (  # noqa: E402
+    PersistenceError,
+    PostgresSharedStore,
+    get_database_dsn_from_env,
+    is_shared_persistence_required,
+)
+
+try:  # noqa: E402
+    import psycopg
+
+    _PSYCOPG_ERROR: type[BaseException] = psycopg.Error
+except Exception:  # pragma: no cover - optional in pure-local environments
+    _PSYCOPG_ERROR = PersistenceError
 from security import (  # noqa: E402
     PROFILE_LOCAL_AWS_COMPATIBLE,
     get_operating_profile,
@@ -1007,11 +1020,37 @@ def _enter_public_guest_session() -> bool:
         st.session_state.pop("auth_token", None)
         st.session_state.pop("_auth_session", None)
 
+    db_dsn = get_database_dsn_from_env()
+    persistence_required = bool(db_dsn is not None or is_shared_persistence_required())
+
+    def _fail_closed_persistence(exc: BaseException) -> bool:
+        st.session_state.pop("auth_token", None)
+        st.session_state.pop("_guest_auth_service", None)
+        detail = PostgresSharedStore.redact_postgres_error(exc, db_dsn)
+        if db_dsn:
+            from urllib.parse import unquote, urlparse
+
+            parsed = urlparse(db_dsn)
+            for secret_part in (parsed.password, unquote(parsed.password or "")):
+                if secret_part and len(secret_part) >= 3:
+                    detail = detail.replace(secret_part, "[REDACTED]")
+        detail = redact_error_details(detail)
+        st.error(
+            "Shared Neon PostgreSQL persistence is unavailable (failing closed). "
+            f"Detail: {detail}"
+        )
+        return False
+
     svc = None
     try:
         svc = get_auth_service()
-    except Exception:
-        # Isolated/offline fallback guest AuthService when shared secret/Neon isn't initialized;
+    except (PersistenceError, _PSYCOPG_ERROR) as exc:
+        return _fail_closed_persistence(exc)
+    except Exception as exc:
+        if persistence_required:
+            return _fail_closed_persistence(exc)
+        # Isolated/offline fallback guest AuthService ONLY when no Neon/shared DB
+        # is configured (e.g., offline tests without NEXAQUERY_DATABASE_URL);
         # still enforces strict STUDENT permissions on all runtime boundaries.
         svc = st.session_state.get("_guest_auth_service")
         if svc is None:
@@ -1025,12 +1064,17 @@ def _enter_public_guest_session() -> bool:
             sess = svc.validate_session(token)
             if sess.username != guest_id or sess.role != Role.STUDENT:
                 sess = None
+        except (PersistenceError, _PSYCOPG_ERROR) as exc:
+            return _fail_closed_persistence(exc)
         except AuthError:
             sess = None
 
     if sess is None:
-        token = svc.issue_external_session(guest_id, Role.STUDENT)
-        sess = svc.validate_session(token)
+        try:
+            token = svc.issue_external_session(guest_id, Role.STUDENT)
+            sess = svc.validate_session(token)
+        except (PersistenceError, _PSYCOPG_ERROR, AuthError) as exc:
+            return _fail_closed_persistence(exc)
         st.session_state["auth_token"] = token
 
     st.session_state["_auth_session"] = sess
