@@ -51,6 +51,7 @@ from object_storage import LocalObjectStorageProvider  # noqa: E402
 from service_interfaces import resolve_profile_registry  # noqa: E402
 from cloud_profile import (  # noqa: E402
     apply_streamlit_secrets_to_env,
+    is_public_guest_mode_enabled,
     is_streamlit_cloud_profile,
     list_missing_cloud_secret_names,
     resolve_native_streamlit_user_role,
@@ -983,12 +984,73 @@ def _is_rbac_enforced() -> bool:
     return bool(get_security_mode() == SecurityMode.PROTECTED_LOCAL or is_streamlit_cloud_profile())
 
 
+def _enter_public_guest_session() -> bool:
+    """
+    Admit an anonymous Streamlit Cloud visitor as an isolated least-privileged `student`
+    guest without triggering an Auth0 login redirect. Preserves full Auth0 code & secrets
+    for instant restoration via NEXAQUERY_PUBLIC_GUEST_MODE=false.
+    """
+    import secrets as _secrets
+    from auth import AuthService, Role
+
+    apply_streamlit_secrets_to_env()
+    if (os.environ.get("NEXAQUERY_EXECUTION_MODE") or "LOCAL").strip().upper() == "AWS":
+        return False
+
+    if "_guest_actor_id" not in st.session_state:
+        st.session_state["_guest_actor_id"] = f"guest-{_secrets.token_hex(12)}"
+    guest_id = str(st.session_state["_guest_actor_id"])
+
+    # If a real non-guest session was somehow left in state, clear it cleanly
+    prev_sess = st.session_state.get("_auth_session")
+    if prev_sess is not None and not str(getattr(prev_sess, "username", "")).startswith("guest-"):
+        st.session_state.pop("auth_token", None)
+        st.session_state.pop("_auth_session", None)
+
+    svc = None
+    try:
+        svc = get_auth_service()
+    except Exception:
+        # Isolated/offline fallback guest AuthService when shared secret/Neon isn't initialized;
+        # still enforces strict STUDENT permissions on all runtime boundaries.
+        svc = st.session_state.get("_guest_auth_service")
+        if svc is None:
+            svc = AuthService(session_secret=_secrets.token_bytes(32))
+            st.session_state["_guest_auth_service"] = svc
+
+    token = st.session_state.get("auth_token")
+    sess = None
+    if token:
+        try:
+            sess = svc.validate_session(token)
+            if sess.username != guest_id or sess.role != Role.STUDENT:
+                sess = None
+        except AuthError:
+            sess = None
+
+    if sess is None:
+        token = svc.issue_external_session(guest_id, Role.STUDENT)
+        sess = svc.validate_session(token)
+        st.session_state["auth_token"] = token
+
+    st.session_state["_auth_session"] = sess
+    st.session_state["_is_public_guest"] = True
+    st.caption(
+        f"Public Guest Mode | Session: `{guest_id}` | "
+        "Role: `student` (restricted read-only query & chat access — admin/review actions locked)"
+    )
+    return True
+
+
 def _enforce_streamlit_cloud_oidc() -> bool:
     """
     Enforce native Streamlit Auth0 OIDC (`st.login()`, `st.user`, `st.logout()`)
     with explicit RBAC and Neon PostgreSQL shared session persistence.
     """
     apply_streamlit_secrets_to_env()
+    if st.session_state.pop("_is_public_guest", False):
+        st.session_state.pop("auth_token", None)
+        st.session_state.pop("_auth_session", None)
     ok_cfg, cfg_msg = validate_streamlit_cloud_config()
     if not ok_cfg:
         missing_info = list_missing_cloud_secret_names()
@@ -1101,8 +1163,40 @@ def _enforce_streamlit_cloud_oidc() -> bool:
 
 def _enforce_ui_authentication() -> bool:
     """When NEXAQUERY_AUTH_REQUIRED=true or cloud fail-closed, enforce auth gate."""
+    try:
+        exec_mode = get_execution_mode()
+    except ValueError as exc:
+        st.error(f"Execution mode configuration error: {exc}")
+        return False
+
+    if exec_mode == "AWS":
+        try:
+            sec_mode = get_security_mode()
+        except AuthError as exc:
+            st.error(f"Authentication configuration error: {exc}")
+            return False
+        if sec_mode == SecurityMode.CLOUD_FAIL_CLOSED:
+            st.error(
+                "AWS mode requires authentication and an approved cloud identity provider "
+                "(NEXAQUERY_AUTH_REQUIRED=true and NEXAQUERY_CLOUD_IDP_CONFIGURED=true). Failing closed."
+            )
+            return False
+        if sec_mode == SecurityMode.CLOUD_PROTECTED:
+            ok, principal, err_msg = verify_cloud_identity()
+            if not ok or not principal:
+                st.error(err_msg or "Cloud identity verification failed (failing closed).")
+                return False
+            st.caption(f"Cloud principal: `{principal}` (mocked/verified IdP boundary)")
+            return True
+        st.error("AWS mode failed closed without verified cloud identity.")
+        return False
+
     if is_streamlit_cloud_profile():
+        apply_streamlit_secrets_to_env()
+        if is_public_guest_mode_enabled():
+            return _enter_public_guest_session()
         return _enforce_streamlit_cloud_oidc()
+
     try:
         sec_mode = get_security_mode()
     except AuthError as exc:
@@ -1723,6 +1817,12 @@ def _render_databases_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[s
         "Connect an external SQLite or PostgreSQL database in strict read-only mode. "
         "All queries are validated by AthenaGuard against allowlisted tables/columns and capped at LIMIT 100."
     )
+    if st.session_state.get("_is_public_guest"):
+        st.info(
+            "Custom external database registration is disabled in Public Guest Mode. "
+            "Built-in read-only EC2 Pricing SQL remains active."
+        )
+        return
     db_mgr = WorkspaceDatabaseManager(store)
     with st.form("ws_db_connect_form"):
         conn_name = st.text_input("Connection Name", placeholder="e.g. Sales Analytics DB")

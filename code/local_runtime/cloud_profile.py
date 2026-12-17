@@ -21,6 +21,9 @@ from auth import Role
 
 STREAMLIT_CLOUD_PROFILE = "streamlit_cloud"
 DEFAULT_AUTH0_ROLE_CLAIM = "https://nexaquery.app/roles"
+# Temporary public access switch for Streamlit Cloud; set NEXAQUERY_PUBLIC_GUEST_MODE=false
+# (or change this default) to restore mandatory Auth0 login immediately.
+DEFAULT_CLOUD_PUBLIC_GUEST_MODE = True
 REQUIRED_NATIVE_AUTH_KEYS: Tuple[str, ...] = (
     "redirect_uri",
     "cookie_secret",
@@ -47,6 +50,28 @@ def is_streamlit_cloud_profile() -> bool:
     if explicit:
         return explicit == STREAMLIT_CLOUD_PROFILE
     return is_hosted_streamlit_cloud_environment()
+
+
+def is_public_guest_mode_enabled() -> bool:
+    """
+    Determine whether temporary unauthenticated public guest mode is active
+    for the Streamlit Community Cloud profile in LOCAL mode.
+    Never applies to AWS execution mode or non-cloud local/protected deployments.
+    """
+    exec_mode = (os.environ.get("NEXAQUERY_EXECUTION_MODE") or "LOCAL").strip().upper()
+    if exec_mode == "AWS":
+        return False
+    if not is_streamlit_cloud_profile():
+        return False
+    raw = os.environ.get("NEXAQUERY_PUBLIC_GUEST_MODE")
+    if raw is None or not raw.strip():
+        return DEFAULT_CLOUD_PUBLIC_GUEST_MODE
+    cleaned = raw.strip().lower()
+    if cleaned in ("true", "1", "yes", "on"):
+        return True
+    if cleaned in ("false", "0", "no", "off"):
+        return False
+    return False
 
 
 def apply_streamlit_secrets_to_env(secrets_mapping: Optional[Mapping[str, Any]] = None) -> int:

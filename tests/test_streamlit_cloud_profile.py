@@ -108,6 +108,7 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
 
     def test_03_apptest_missing_cloud_config_and_unreachable_neon_fail_closed(self) -> None:
         os.environ["NEXAQUERY_DEPLOYMENT_PROFILE"] = "streamlit_cloud"
+        os.environ["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
         os.environ["NEXAQUERY_EXECUTION_MODE"] = "LOCAL"
         os.environ.pop("NEXAQUERY_SESSION_SECRET", None)
         os.environ.pop("NEXAQUERY_DATABASE_URL", None)
@@ -173,6 +174,8 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         svc = AuthService(session_secret=secrets.token_urlsafe(48).encode("utf-8"), shared_store=fake_store)
 
         sec = self._valid_secrets()
+        sec["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
+        os.environ["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
         apply_streamlit_secrets_to_env(sec)
 
         # 1. Unauthenticated user -> sees Sign in with Auth0 button, no chat
@@ -329,6 +332,8 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         fake_store = FakeSharedStore()
         svc = AuthService(session_secret=secrets.token_urlsafe(48).encode("utf-8"), shared_store=fake_store)
         sec = self._valid_secrets()
+        sec["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
+        os.environ["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
         apply_streamlit_secrets_to_env(sec)
 
         admin_user = _FakeStUser(True, {"sub": "auth0|user1", "https://nexaquery.app/roles": ["admin"]})
@@ -367,7 +372,7 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         os.environ.pop("NEXAQUERY_SESSION_SECRET", None)
         os.environ.pop("NEXAQUERY_DATABASE_URL", None)
 
-        with patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit"}):
+        with patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}):
             at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
             at.run(timeout=20)
             self.assertFalse(at.exception)
@@ -859,7 +864,9 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             svc.authorize(stu_tok, Permission.USER_ADMIN)
 
         # Verify UI enforces admin vs lecturer vs student vs default-restricted-student controls end-to-end
+        # when Auth0 login mode is explicitly restored (NEXAQUERY_PUBLIC_GUEST_MODE=false)
         sec = self._valid_secrets()
+        sec["NEXAQUERY_PUBLIC_GUEST_MODE"] = "false"
         from streamlit.testing.v1 import AppTest
         for claims, expect_user_admin, expect_feedback_review, expect_restricted_badge in (
             ({"sub": "auth0|adm", "https://nexaquery.app/roles": ["Admin"]}, True, True, False),
@@ -869,6 +876,7 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             ({"sub": "auth0|defemp", "https://nexaquery.app/roles": []}, False, False, True),
         ):
             with (
+                patch.dict(os.environ, {"NEXAQUERY_PUBLIC_GUEST_MODE": "false"}),
                 patch("streamlit.secrets", sec),
                 patch("auth.get_auth_service", return_value=svc),
                 patch("streamlit.user", _FakeStUser(True, claims)),
@@ -898,6 +906,149 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
         self.assertIn("api.accessToken.setCustomClaim(ROLE_CLAIM, normalizedRoles)", js_text)
         self.assertIn(".trim().toLowerCase()", js_text)
         self.assertIn("Array.from(normalizedSet)", js_text)
+
+    def test_14_public_guest_mode_access_isolation_and_restorable_auth(self) -> None:
+        from auth import AuthError, AuthService, Permission
+        from cloud_profile import is_public_guest_mode_enabled
+        from workspace_store import WorkspaceAccessError, WorkspaceStore
+
+        class _FakeSharedStore:
+            def __init__(self) -> None:
+                self.sessions = {}
+
+            def save_session(self, **kw) -> None:
+                self.sessions[kw["session_id"]] = {**kw, "revoked": False}
+
+            def get_session(self, sid: str):
+                return self.sessions.get(sid)
+
+            def revoke_session(self, sid: str) -> bool:
+                rec = self.sessions.get(sid)
+                if not rec or rec["revoked"]:
+                    return False
+                rec["revoked"] = True
+                return True
+
+        class _FakeStUser:
+            def __init__(self, logged_in: bool, claims=None) -> None:
+                self.is_logged_in = logged_in
+                self._claims = dict(claims or {})
+
+            def keys(self):
+                return self._claims.keys()
+
+            def __iter__(self):
+                return iter(self._claims)
+
+            def __getitem__(self, key):
+                return self._claims[key]
+
+        svc = AuthService(session_secret=secrets.token_bytes(48), shared_store=_FakeSharedStore())
+        sec = self._valid_secrets()
+        sec["NEXAQUERY_PUBLIC_GUEST_MODE"] = "true"
+
+        # 1. Anonymous visitor opens public URL -> reaches UI directly WITHOUT Auth0 redirect
+        with (
+            patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "true"}),
+            patch("streamlit.secrets", sec),
+            patch("auth.get_auth_service", return_value=svc),
+            patch("streamlit.user", _FakeStUser(False)),
+            patch("streamlit.login") as mock_login,
+        ):
+            self.assertTrue(is_public_guest_mode_enabled())
+            at_guest = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+            at_guest.run(timeout=20)
+            self.assertFalse(at_guest.exception)
+            self.assertEqual(len(at_guest.error), 0)
+            self.assertFalse(mock_login.called)
+            login_btns = [b for b in at_guest.button if getattr(b, "key", "") == "btn_native_oidc_login"]
+            self.assertEqual(len(login_btns), 0)
+
+            # Main interface & public chat input render cleanly
+            self.assertGreaterEqual(len(at_guest.text_input), 1)
+            captions = " ".join(c.value for c in at_guest.caption)
+            self.assertIn("Public Guest Mode", captions)
+            self.assertIn("Role: `student`", captions)
+
+            # Guest gets strict STUDENT role and cannot access USER_ADMIN / FEEDBACK_REVIEW / DIAGNOSTICS_VIEW
+            guest_tok = at_guest.session_state["auth_token"]
+            guest_sess = svc.validate_session(guest_tok)
+            self.assertEqual(guest_sess.role, Role.STUDENT)
+            self.assertTrue(guest_sess.username.startswith("guest-"))
+            self.assertEqual(svc.authorize(guest_tok, Permission.QUERY_SUBMIT).role, Role.STUDENT)
+            self.assertEqual(svc.authorize(guest_tok, Permission.DATA_ACCESS).role, Role.STUDENT)
+            for forbidden_perm in (Permission.USER_ADMIN, Permission.FEEDBACK_REVIEW, Permission.DIAGNOSTICS_VIEW):
+                with self.assertRaises(AuthError):
+                    svc.authorize(guest_tok, forbidden_perm)
+
+            # Privileged UI panels & custom DB form must NOT be rendered for guests
+            self.assertEqual([b for b in at_guest.button if getattr(b, "key", "") == "btn_run_recovery"], [])
+            self.assertEqual(
+                [e for e in at_guest.expander if "Human Review Summary" in getattr(e, "label", "")],
+                [],
+            )
+            self.assertEqual(
+                [e for e in at_guest.expander if "Diagnostics & Execution Details" in getattr(e, "label", "")],
+                [],
+            )
+            info_txt = " ".join(i.value for i in at_guest.info)
+            self.assertIn("Custom external database registration is disabled in Public Guest Mode", info_txt)
+
+            # Permitted public EC2 pricing query works cleanly as guest
+            at_guest.text_input(key="input").set_value("What is the hourly price of t3.micro?").run(timeout=20)
+            self.assertFalse(at_guest.exception)
+            self.assertEqual(at_guest.session_state["last_route"], "DATABASE")
+            self.assertIn("0.0104", " ".join(at_guest.session_state["answers"]))
+
+            # 2. Cross-user workspace & private data isolation for ephemeral guest identity
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmpdir:
+                ws_store = WorkspaceStore(db_path=Path(tmpdir) / "ws.db")
+                priv_ws = ws_store.create_workspace("auth0|private_admin", "Private Admin WS")
+                priv_conv = ws_store.create_conversation("auth0|private_admin", priv_ws["workspace_id"], title="Secret Notes")
+                ws_store.append_message("auth0|private_admin", priv_conv["conversation_id"], "user", "internal memo")
+                self.assertEqual(ws_store.list_workspaces(guest_sess.username), [])
+                with self.assertRaises(WorkspaceAccessError):
+                    ws_store.list_conversations(guest_sess.username, priv_ws["workspace_id"])
+
+        # 3. Switching NEXAQUERY_PUBLIC_GUEST_MODE=false immediately restores mandatory Auth0 + admin RBAC
+        sec_restored = {**sec, "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}
+        with (
+            patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}),
+            patch("streamlit.secrets", sec_restored),
+            patch("auth.get_auth_service", return_value=svc),
+            patch("streamlit.user", _FakeStUser(False)),
+        ):
+            self.assertFalse(is_public_guest_mode_enabled())
+            at_locked = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+            at_locked.run(timeout=20)
+            self.assertEqual(len(at_locked.chat_input), 0)
+            self.assertEqual(len([b for b in at_locked.button if getattr(b, "key", "") == "btn_native_oidc_login"]), 1)
+
+        with (
+            patch.dict(os.environ, {"STREAMLIT_SHARING_MODE": "streamlit", "NEXAQUERY_PUBLIC_GUEST_MODE": "false"}),
+            patch("streamlit.secrets", sec_restored),
+            patch("auth.get_auth_service", return_value=svc),
+            patch("streamlit.user", _FakeStUser(True, {"sub": "auth0|adm", "https://nexaquery.app/roles": ["admin"]})),
+        ):
+            at_adm = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+            at_adm.run(timeout=20)
+            self.assertEqual(len([b for b in at_adm.button if getattr(b, "key", "") == "btn_run_recovery"]), 1)
+
+        # 4. AWS mode ALWAYS fails closed even when public guest mode is enabled
+        with patch.dict(
+            os.environ,
+            {
+                "NEXAQUERY_DEPLOYMENT_PROFILE": "streamlit_cloud",
+                "NEXAQUERY_PUBLIC_GUEST_MODE": "true",
+                "NEXAQUERY_EXECUTION_MODE": "AWS",
+            },
+        ):
+            self.assertFalse(is_public_guest_mode_enabled())
+            at_aws = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+            at_aws.run(timeout=20)
+            self.assertEqual(len(at_aws.chat_input), 0)
+            self.assertGreaterEqual(len(at_aws.error), 1)
 
 
 if __name__ == "__main__":
