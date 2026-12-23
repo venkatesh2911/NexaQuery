@@ -359,8 +359,25 @@ def inspect_local_llm_runtime(probe_localhost: bool = False) -> Dict[str, Any]:
             probe_note = f"Localhost Ollama unreachable ({type(exc).__name__})."
 
     cloud_cfg = get_cloud_llm_config()
+    if configured_provider == "ollama":
+        effective_provider = (
+            "ollama"
+            if ollama_reachable and model_name in installed_models
+            else "extractive"
+        )
+    elif configured_provider == "auto":
+        effective_provider = (
+            "ollama"
+            if ollama_reachable and model_name in installed_models
+            else ("cloudflare_workers_ai" if cloud_cfg["configured"] else "extractive")
+        )
+    elif configured_provider in {"cloudflare_workers_ai", "cloud_openai_compatible"}:
+        effective_provider = configured_provider if cloud_cfg["configured"] else "extractive"
+    else:
+        effective_provider = "extractive"
     return {
         "configured_provider": configured_provider,
+        "effective_provider": effective_provider,
         "requested_provider_raw": raw_provider,
         "provider_config_valid": provider_valid,
         "model": model_name if configured_provider in {"ollama", "auto"} else (cloud_cfg["model"] or None),
@@ -655,11 +672,17 @@ class OllamaLocalProvider(LocalLLMProvider):
             if timeout_seconds is not None
             else self.timeout_seconds
         )
+        configured_limit = os.environ.get("NEXAQUERY_LOCAL_LLM_CHAT_MAX_TOKENS", "").strip()
+        try:
+            chat_limit = int(configured_limit) if configured_limit else 256
+        except ValueError:
+            chat_limit = 128
+        chat_limit = max(32, min(chat_limit, 256))
         return self._post_chat_payload(
             messages,
             effective_timeout=effective_timeout,
             temperature=max(0.0, min(float(temperature), 1.0)),
-            num_predict=450,
+            num_predict=chat_limit,
             response_format=None,
         )
 
@@ -1119,18 +1142,18 @@ def resolve_local_llm_provider(
                 endpoint=endpoint,
                 timeout_seconds=timeout_sec,
             )
+            ok, reason = prov.is_available()
+            if ok:
+                return prov, None
             if requested == "auto":
-                ok, reason = prov.is_available()
-                if not ok:
-                    c_prov = CloudOpenAICompatibleProvider(
-                        model_name=model_override,
-                        timeout_seconds=timeout_sec,
-                    )
-                    c_ok, _ = c_prov.is_available()
-                    if c_ok:
-                        return c_prov, None
-                    return ExtractiveFallbackProvider(), reason
-            return prov, None
+                c_prov = CloudOpenAICompatibleProvider(
+                    model_name=model_override,
+                    timeout_seconds=timeout_sec,
+                )
+                c_ok, _ = c_prov.is_available()
+                if c_ok:
+                    return c_prov, None
+            return ExtractiveFallbackProvider(), reason
         except LocalProviderConfigError as exc:
             return ExtractiveFallbackProvider(), str(exc)
     return (
@@ -1634,6 +1657,11 @@ def generate_grounded_local_answer(
     ) -> Dict[str, Any]:
         inf_exec = bool(gen_result is not None and gen_result.success)
         ver_ok = not verification_rejected and extractive_ver.get("verdict") == VerificationVerdict.SUPPORTED.value
+        configured_provider_name = (
+            str(provider_override or "").strip().lower()
+            or os.environ.get("NEXAQUERY_LOCAL_LLM_PROVIDER", "").strip().lower()
+            or active_provider.provider_name
+        )
         return {
             "answer": extractive_text,
             "answer_mode": answer_mode,
@@ -1643,7 +1671,7 @@ def generate_grounded_local_answer(
             "verification": extractive_ver,
             "ai_provider": {
                 "active_provider": "extractive",
-                "configured_provider": active_provider.provider_name,
+                "configured_provider": configured_provider_name,
                 "provider_invoked": provider_invoked,
                 "model": (gen_result.model_name if gen_result else None) or active_provider.model_name,
                 "inference_executed": inf_exec,
@@ -1946,6 +1974,7 @@ def generate_general_chat_answer(
             "content": (
                 "You are NexaQuery, a helpful, accurate AI assistant. "
                 "Answer questions directly with clear structure and accurate examples when helpful. "
+                "For programming examples, include a short complete code snippet in a fenced code block. "
                 "Do not invent external citations, URLs, or database facts."
             ),
         }

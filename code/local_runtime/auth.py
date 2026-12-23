@@ -876,6 +876,19 @@ def get_auth_service() -> AuthService:
     return _AUTH_SERVICE
 
 
+def get_active_shared_store() -> Any:
+    """Return the active PostgresSharedStore instance if initialized or configured via env."""
+    global _AUTH_SERVICE
+    if _AUTH_SERVICE is not None and getattr(_AUTH_SERVICE, "_shared_store", None) is not None:
+        return _AUTH_SERVICE._shared_store
+    try:
+        return get_auth_service()._shared_store
+    except AuthError:
+        from shared_store import create_shared_store_from_env
+
+        return create_shared_store_from_env()
+
+
 def reset_auth_service_for_tests() -> None:
     """Clear cached AuthService singleton (for isolated test fixtures)."""
     global _AUTH_SERVICE

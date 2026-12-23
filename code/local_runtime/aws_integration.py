@@ -616,7 +616,7 @@ def _collect_workspace_evidence(
     from workspace_docs import WorkspaceDocumentManager
 
     doc_mgr = WorkspaceDocumentManager(workspace_store, object_store=object_storage)
-    hits = doc_mgr.search_documents(user_id, workspace_id, query, top_k=top_k)
+    hits = doc_mgr.search_workspace_documents(user_id, workspace_id, query, top_k=top_k)
     items: List[Dict[str, Any]] = []
     for idx, hit in enumerate(hits, start=1):
         items.append(

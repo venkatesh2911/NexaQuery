@@ -276,6 +276,17 @@ MIGRATIONS: List[Tuple[int, str, str]] = [
             WHERE is_active = TRUE;
         """,
     ),
+    (
+        4,
+        "workspace_document_storage_metadata",
+        """
+        ALTER TABLE workspace_documents ADD COLUMN IF NOT EXISTS storage_backend TEXT NOT NULL DEFAULT 'database';
+        ALTER TABLE workspace_documents ADD COLUMN IF NOT EXISTS storage_object_key TEXT NOT NULL DEFAULT '';
+        ALTER TABLE workspace_documents ADD COLUMN IF NOT EXISTS processing_status TEXT NOT NULL DEFAULT 'indexed';
+        ALTER TABLE workspace_documents ADD COLUMN IF NOT EXISTS indexing_status TEXT NOT NULL DEFAULT 'indexed';
+        ALTER TABLE workspace_documents ADD COLUMN IF NOT EXISTS error_details TEXT NOT NULL DEFAULT '';
+        """,
+    ),
 ]
 
 

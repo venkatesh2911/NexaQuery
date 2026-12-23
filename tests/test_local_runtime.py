@@ -128,6 +128,13 @@ class TestLocalRuntime09(unittest.TestCase):
             details = hyb_resp["execution_summary"]["source_execution_details"]
             self.assertTrue(details["knowledge_base"]["returned_usable_evidence"])
             self.assertTrue(details["athena_sql"]["returned_usable_evidence"])
+            self.assertEqual(hyb_resp["execution_summary"]["overall_execution_status"], "BOTH_EXECUTED")
+            self.assertTrue(hyb_resp["execution_summary"]["document_retrieved"])
+            self.assertTrue(hyb_resp["execution_summary"]["sql_executed"])
+            self.assertEqual(hyb_resp["execution_summary"]["sql_validation_status"], "VALID")
+            self.assertEqual(hyb_resp["execution_summary"]["database_validation_status"], "VALID")
+            self.assertGreaterEqual(hyb_resp["execution_summary"]["database_result_count"], 1)
+            self.assertGreaterEqual(hyb_resp["execution_summary"]["document_evidence_count"], 1)
             self.assertTrue(hyb_resp["grounding"]["references_verified"])
             self.assertIn("0.0104", hyb_resp["answer"])
             self.assertIn("https://docs.aws.amazon.com/AWSEC2/", hyb_resp["source"])
@@ -217,6 +224,13 @@ class TestLocalRuntime09(unittest.TestCase):
         self.assertTrue(d4["knowledge_base"]["failed"])
         self.assertTrue(d4["athena_sql"]["returned_usable_evidence"])
         self.assertIn("knowledge_base", r4["execution_summary"]["failed_sources"])
+        self.assertEqual(r4["execution_summary"]["overall_execution_status"], "PARTIAL")
+        self.assertEqual(
+            r4["grounding"]["verification"]["verdict"],
+            "INSUFFICIENT_EVIDENCE",
+        )
+        self.assertFalse(r4["ai_provider"]["verification_passed"])
+        self.assertTrue(r4["ai_provider"]["verification_rejected"])
 
         # 5. SQL fails + Doc succeeds (partial)
         r5 = process_local_query(hyb_q, retriever=self.retriever, local_db=_FailingDB())

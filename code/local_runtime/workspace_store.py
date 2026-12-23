@@ -156,6 +156,13 @@ class WorkspaceStore:
     def backend_name(self) -> str:
         return "postgres" if self._pg is not None else "sqlite"
 
+    def close(self) -> None:
+        """Close shared PostgreSQL persistence resources owned by this workspace store."""
+        if self._pg is not None:
+            close = getattr(self._pg, "close", None)
+            if callable(close):
+                close()
+
     @contextmanager
     def _sqlite_conn(self) -> Iterable[sqlite3.Connection]:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,6 +235,11 @@ class WorkspaceStore:
                     size_bytes INTEGER NOT NULL,
                     chunk_count INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'indexed',
+                    storage_backend TEXT NOT NULL DEFAULT 'database',
+                    storage_object_key TEXT NOT NULL DEFAULT '',
+                    processing_status TEXT NOT NULL DEFAULT 'indexed',
+                    indexing_status TEXT NOT NULL DEFAULT 'indexed',
+                    error_details TEXT NOT NULL DEFAULT '',
                     raw_text TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id) ON DELETE CASCADE
@@ -261,6 +273,21 @@ class WorkspaceStore:
                 CREATE INDEX IF NOT EXISTS idx_ws_db_ws ON workspace_db_connections (workspace_id, owner_user_id);
                 """
             )
+            document_columns = {
+                row["name"]: row
+                for row in conn.execute("PRAGMA table_info(workspace_documents)").fetchall()
+            }
+            for column_name, column_def in (
+                ("storage_backend", "TEXT NOT NULL DEFAULT 'database'"),
+                ("storage_object_key", "TEXT NOT NULL DEFAULT ''"),
+                ("processing_status", "TEXT NOT NULL DEFAULT 'indexed'"),
+                ("indexing_status", "TEXT NOT NULL DEFAULT 'indexed'"),
+                ("error_details", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if column_name not in document_columns:
+                    conn.execute(
+                        f"ALTER TABLE workspace_documents ADD COLUMN {column_name} {column_def}"
+                    )
 
     @staticmethod
     def _require_user_id(user_id: str) -> str:
@@ -811,7 +838,8 @@ class WorkspaceStore:
             with self._pg._connect() as conn:  # noqa: SLF001
                 row = conn.execute(
                     """
-                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count, status, created_at
+                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count,
+                           status, storage_backend, storage_object_key, processing_status, indexing_status, error_details, created_at
                     FROM workspace_documents
                     WHERE workspace_id = %s AND owner_user_id = %s AND sha256 = %s
                     LIMIT 1
@@ -822,7 +850,8 @@ class WorkspaceStore:
             with self._lock, self._sqlite_conn() as conn:
                 row = conn.execute(
                     """
-                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count, status, created_at
+                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count,
+                           status, storage_backend, storage_object_key, processing_status, indexing_status, error_details, created_at
                     FROM workspace_documents
                     WHERE workspace_id = ? AND owner_user_id = ? AND sha256 = ?
                     LIMIT 1
@@ -847,6 +876,11 @@ class WorkspaceStore:
         raw_text: str,
         chunks: List[Dict[str, Any]],
         doc_id: Optional[str] = None,
+        storage_backend: str = "database",
+        storage_object_key: str = "",
+        processing_status: str = "indexed",
+        indexing_status: str = "indexed",
+        error_details: str = "",
     ) -> Dict[str, Any]:
         self.get_workspace(user_id, workspace_id)
         target_doc_id = doc_id or _new_id("doc")
@@ -858,11 +892,18 @@ class WorkspaceStore:
                     """
                     INSERT INTO workspace_documents (
                         doc_id, workspace_id, owner_user_id, filename, file_type,
-                        sha256, size_bytes, chunk_count, status, raw_text, created_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'indexed', %s, %s)
+                            sha256, size_bytes, chunk_count, status,
+                            storage_backend, storage_object_key, processing_status,
+                            indexing_status, error_details, raw_text, created_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'indexed', %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (doc_id) DO UPDATE SET
                         chunk_count = EXCLUDED.chunk_count,
                         status = 'indexed',
+                            storage_backend = EXCLUDED.storage_backend,
+                            storage_object_key = EXCLUDED.storage_object_key,
+                            processing_status = EXCLUDED.processing_status,
+                            indexing_status = EXCLUDED.indexing_status,
+                            error_details = EXCLUDED.error_details,
                         raw_text = EXCLUDED.raw_text
                     """,
                     (
@@ -874,6 +915,11 @@ class WorkspaceStore:
                         sha256,
                         int(size_bytes),
                         len(chunks),
+                        storage_backend,
+                        storage_object_key,
+                        processing_status,
+                        indexing_status,
+                        error_details,
                         raw_text,
                         now,
                     ),
@@ -905,11 +951,18 @@ class WorkspaceStore:
                     """
                     INSERT INTO workspace_documents (
                         doc_id, workspace_id, owner_user_id, filename, file_type,
-                        sha256, size_bytes, chunk_count, status, raw_text, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'indexed', ?, ?)
+                        sha256, size_bytes, chunk_count, status,
+                        storage_backend, storage_object_key, processing_status,
+                        indexing_status, error_details, raw_text, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'indexed', ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (doc_id) DO UPDATE SET
                         chunk_count = excluded.chunk_count,
                         status = 'indexed',
+                        storage_backend = excluded.storage_backend,
+                        storage_object_key = excluded.storage_object_key,
+                        processing_status = excluded.processing_status,
+                        indexing_status = excluded.indexing_status,
+                        error_details = excluded.error_details,
                         raw_text = excluded.raw_text
                     """,
                     (
@@ -921,6 +974,11 @@ class WorkspaceStore:
                         sha256,
                         int(size_bytes),
                         len(chunks),
+                        storage_backend,
+                        storage_object_key,
+                        processing_status,
+                        indexing_status,
+                        error_details,
                         raw_text,
                         now,
                     ),
@@ -956,6 +1014,11 @@ class WorkspaceStore:
             "size_bytes": int(size_bytes),
             "chunk_count": len(chunks),
             "status": "indexed",
+            "storage_backend": storage_backend,
+            "storage_object_key": storage_object_key,
+            "processing_status": processing_status,
+            "indexing_status": indexing_status,
+            "error_details": error_details,
             "created_at": now,
         }
 
@@ -998,7 +1061,9 @@ class WorkspaceStore:
             with self._pg._connect() as conn:  # noqa: SLF001
                 row = conn.execute(
                     """
-                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count, status, raw_text, created_at
+                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count,
+                           status, storage_backend, storage_object_key, processing_status, indexing_status, error_details,
+                           raw_text, created_at
                     FROM workspace_documents
                     WHERE doc_id = %s AND workspace_id = %s
                     """,
@@ -1008,7 +1073,9 @@ class WorkspaceStore:
             with self._lock, self._sqlite_conn() as conn:
                 row = conn.execute(
                     """
-                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count, status, raw_text, created_at
+                    SELECT doc_id, workspace_id, owner_user_id, filename, file_type, sha256, size_bytes, chunk_count,
+                           status, storage_backend, storage_object_key, processing_status, indexing_status, error_details,
+                           raw_text, created_at
                     FROM workspace_documents
                     WHERE doc_id = ? AND workspace_id = ?
                     """,
@@ -1021,6 +1088,68 @@ class WorkspaceStore:
             raise WorkspaceAccessError("Access denied to document.")
         d["created_at"] = str(d["created_at"])
         return d
+
+    def update_document_storage_metadata(
+        self,
+        user_id: str,
+        workspace_id: str,
+        doc_id: str,
+        *,
+        storage_backend: str,
+        storage_object_key: str,
+        processing_status: str = "indexed",
+        indexing_status: str = "indexed",
+        error_details: str = "",
+    ) -> bool:
+        """Update persisted object-storage and processing metadata for an owned document."""
+        self.get_document_with_text(user_id, workspace_id, doc_id)
+        if self._pg is not None:
+            with self._pg._connect() as conn:
+                cur = conn.execute(
+                    """
+                    UPDATE workspace_documents
+                    SET storage_backend = %s,
+                        storage_object_key = %s,
+                        processing_status = %s,
+                        indexing_status = %s,
+                        error_details = %s,
+                        status = %s
+                    WHERE doc_id = %s AND workspace_id = %s AND owner_user_id = %s
+                    """,
+                    (
+                        storage_backend,
+                        storage_object_key,
+                        processing_status,
+                        indexing_status,
+                        error_details,
+                        processing_status,
+                        doc_id,
+                        workspace_id,
+                        user_id,
+                    ),
+                )
+                return cur.rowcount > 0
+        with self._lock, self._sqlite_conn() as conn:
+            cur = conn.execute(
+                """
+                UPDATE workspace_documents
+                SET storage_backend = ?, storage_object_key = ?, processing_status = ?,
+                    indexing_status = ?, error_details = ?, status = ?
+                WHERE doc_id = ? AND workspace_id = ? AND owner_user_id = ?
+                """,
+                (
+                    storage_backend,
+                    storage_object_key,
+                    processing_status,
+                    indexing_status,
+                    error_details,
+                    processing_status,
+                    doc_id,
+                    workspace_id,
+                    user_id,
+                ),
+            )
+            return cur.rowcount > 0
 
     def delete_document(
         self, user_id: str, workspace_id: str, doc_id: str

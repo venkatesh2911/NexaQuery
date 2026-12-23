@@ -344,8 +344,23 @@ class WorkspaceDocumentManager:
                 raise DocumentIngestionError(
                     f"Document object storage upload failed: {type(exc).__name__}."
                 ) from exc
-            saved["object_storage_key"] = obj_meta.get("key")
-            saved["object_storage_provider"] = obj_meta.get("storage_provider")
+            storage_key = str(obj_meta.get("key") or obj_key)
+            storage_provider = str(
+                obj_meta.get("storage_provider")
+                or getattr(self.object_store, "provider_id", "object_storage")
+            )
+            saved["object_storage_key"] = storage_key
+            saved["object_storage_provider"] = storage_provider
+            saved["storage_backend"] = storage_provider
+            saved["storage_object_key"] = storage_key
+            if callable(getattr(self.store, "update_document_storage_metadata", None)):
+                self.store.update_document_storage_metadata(
+                    user_id,
+                    workspace_id,
+                    saved["doc_id"],
+                    storage_backend=storage_provider,
+                    storage_object_key=storage_key,
+                )
         return {
             **saved,
             "duplicate": False,
@@ -427,6 +442,8 @@ class WorkspaceDocumentManager:
         scored: List[Tuple[float, Dict[str, Any]]] = []
         q_lower = (query or "").strip().lower()
 
+        effective_min_score = min(min_score, 0.25) if n_docs <= 3 else min_score
+
         for chunk, toks in zip(chunks, doc_tokens_list):
             if not toks:
                 continue
@@ -444,7 +461,7 @@ class WorkspaceDocumentManager:
             if q_lower and q_lower in chunk["text"].lower():
                 score += 1.5
 
-            if score >= min_score:
+            if score >= effective_min_score:
                 scored.append((score, chunk))
 
         scored.sort(key=lambda item: item[0], reverse=True)

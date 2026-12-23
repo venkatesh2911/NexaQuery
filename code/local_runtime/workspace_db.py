@@ -11,6 +11,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
@@ -72,7 +73,7 @@ def _validate_postgres_dsn(dsn: str) -> str:
 def _open_readonly_sqlite(dsn: str) -> sqlite3.Connection:
     path = _normalize_sqlite_path(dsn)
     uri = f"file:{quote(str(path))}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only = ON")
     return conn
@@ -258,6 +259,71 @@ class WorkspaceDatabaseManager:
 
     def __init__(self, store: WorkspaceStore) -> None:
         self.store = store
+        self._connection_cache: Dict[str, Dict[str, Any]] = {}
+        self._connection_lock = threading.RLock()
+
+    def close_connection(self, conn_id: str) -> None:
+        """Close and evict a cached workspace database connection."""
+        with self._connection_lock:
+            entry = self._connection_cache.pop(str(conn_id), None)
+        if not entry:
+            return
+        conn = entry.get("connection")
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close_all_connections(self) -> None:
+        """Close all cached workspace database connections."""
+        with self._connection_lock:
+            conn_ids = list(self._connection_cache.keys())
+        for conn_id in conn_ids:
+            self.close_connection(conn_id)
+
+    def _get_cached_connection(
+        self,
+        conn_id: str,
+        db_type: str,
+        dsn: str,
+    ) -> Any:
+        """Reuse a read-only SQLite/PostgreSQL connection for repeated workspace queries."""
+        norm_type = "postgres" if db_type in {"postgres", "postgresql"} else "sqlite"
+        with self._connection_lock:
+            entry = self._connection_cache.get(str(conn_id))
+            if (
+                entry is not None
+                and entry.get("db_type") == norm_type
+                and entry.get("dsn") == dsn
+                and entry.get("connection") is not None
+            ):
+                return entry["connection"]
+
+            if entry is not None:
+                try:
+                    entry["connection"].close()
+                except Exception:
+                    pass
+                self._connection_cache.pop(str(conn_id), None)
+
+            conn = (
+                _open_readonly_postgres(dsn)
+                if norm_type == "postgres"
+                else _open_readonly_sqlite(dsn)
+            )
+            self._connection_cache[str(conn_id)] = {
+                "db_type": norm_type,
+                "dsn": dsn,
+                "connection": conn,
+            }
+            return conn
+
+    def __enter__(self) -> "WorkspaceDatabaseManager":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close_all_connections()
 
     def register_connection(
         self,
@@ -334,7 +400,68 @@ class WorkspaceDatabaseManager:
                 "db_type": db_type,
             }
 
-        schema = discover_schema(db_type, dsn)
+        try:
+            conn = self._get_cached_connection(conn_id, db_type, dsn)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "blocked": False,
+                "error": f"Database connection unavailable safely ({type(exc).__name__}).",
+                "sql": "",
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "connection_name": conn_info["name"],
+                "db_type": db_type,
+            }
+
+        try:
+            if db_type == "sqlite":
+                tables = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ).fetchall()
+                schema: Dict[str, List[Dict[str, str]]] = {}
+                for row in tables:
+                    tname = str(row["name"])
+                    cols = conn.execute(
+                        f'PRAGMA table_info("{tname.replace(chr(34), "")}")'
+                    ).fetchall()
+                    schema[tname] = [
+                        {"name": str(c["name"]), "type": str(c["type"] or "TEXT")}
+                        for c in cols
+                    ]
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT table_name, column_name, data_type
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                    ORDER BY table_name, ordinal_position
+                    """
+                ).fetchall()
+                schema = {}
+                for row in rows:
+                    tname = str(row["table_name"])
+                    schema.setdefault(tname, []).append(
+                        {"name": str(row["column_name"]), "type": str(row["data_type"])}
+                    )
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+        except Exception as exc:
+            self.close_connection(conn_id)
+            return {
+                "ok": False,
+                "blocked": False,
+                "error": f"Database schema discovery failed safely ({type(exc).__name__}).",
+                "sql": "",
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "connection_name": conn_info["name"],
+                "db_type": db_type,
+            }
         candidate_sql = explicit_sql or generate_workspace_sql(
             question,
             db_type=db_type,
@@ -382,24 +509,26 @@ class WorkspaceDatabaseManager:
         safe_sql = validation.normalized_sql
         try:
             if db_type == "sqlite":
-                conn = _open_readonly_sqlite(dsn)
-                try:
-                    cur = conn.execute(safe_sql)
-                    raw_rows = cur.fetchmany(MAX_WORKSPACE_DB_ROWS)
-                    columns = [desc[0] for desc in (cur.description or [])]
-                    rows = [dict(r) for r in raw_rows]
-                finally:
-                    conn.close()
+                cur = conn.execute(safe_sql)
+                raw_rows = cur.fetchmany(MAX_WORKSPACE_DB_ROWS)
+                columns = [desc[0] for desc in (cur.description or [])]
+                rows = [dict(r) for r in raw_rows]
             else:
-                conn = _open_readonly_postgres(dsn)
+                cur = conn.execute(safe_sql)
+                raw_rows = cur.fetchmany(MAX_WORKSPACE_DB_ROWS)
+                columns = [desc.name for desc in (cur.description or [])]
+                rows = [dict(r) for r in raw_rows]
                 try:
-                    cur = conn.execute(safe_sql)
-                    raw_rows = cur.fetchmany(MAX_WORKSPACE_DB_ROWS)
-                    columns = [desc.name for desc in (cur.description or [])]
-                    rows = [dict(r) for r in raw_rows]
-                finally:
-                    conn.close()
+                    conn.rollback()
+                except Exception:
+                    pass
         except Exception as exc:
+            try:
+                if db_type != "sqlite":
+                    conn.rollback()
+            except Exception:
+                pass
+            self.close_connection(conn_id)
             return {
                 "ok": False,
                 "blocked": False,

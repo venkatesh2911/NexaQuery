@@ -1479,6 +1479,127 @@ class TestStreamlitCloudDeploymentProfile(unittest.TestCase):
             )
             self.assertNotIn(uid_tag, g2_qa.get("answer", ""))
 
+    def test_17_document_search_sql_runner_and_single_doc_bm25_routing(self) -> None:
+        import secrets
+        import tempfile
+        from workspace_docs import WorkspaceDocumentManager
+        from workspace_store import WorkspaceStore
+
+        def _build_pdf(lines):
+            stream_lines = ["BT", "/F1 12 Tf", "50 750 Td"]
+            for idx, txt in enumerate(lines):
+                esc = txt.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+                if idx > 0:
+                    stream_lines.append("0 -18 Td")
+                stream_lines.append(f"({esc}) Tj")
+            stream_lines.append("ET")
+            stream = "\n".join(stream_lines).encode("latin-1")
+            objs = [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream",
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ]
+            buf = bytearray(b"%PDF-1.4\n")
+            offs = []
+            for idx, body in enumerate(objs, 1):
+                offs.append(len(buf))
+                buf.extend(f"{idx} 0 obj\n".encode("ascii") + body + b"\nendobj\n")
+            xp = len(buf)
+            buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+            for off in offs:
+                buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+            buf.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xp}\n%%EOF\n".encode("ascii"))
+            return bytes(buf)
+
+        uid_tag = "M14-" + secrets.token_hex(4).upper()
+        pdf_bytes = _build_pdf(
+            [
+                "NexaQuery Cloud Verification",
+                "NexaQuery verifies document upload and citation retrieval cleanly.",
+                f"Verification ID: {uid_tag}",
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ws_file = str(Path(tmpdir) / "t17_ws.db")
+            clean_env = {
+                "USERPROFILE": os.environ.get("USERPROFILE", ""),
+                "HOMEDRIVE": os.environ.get("HOMEDRIVE", "C:"),
+                "HOMEPATH": os.environ.get("HOMEPATH", "\\Users\\User"),
+                "SYSTEMROOT": os.environ.get("SYSTEMROOT", "C:\\Windows"),
+                "NEXAQUERY_EXECUTION_MODE": "LOCAL",
+                "NEXAQUERY_AUTH_REQUIRED": "false",
+                "NEXAQUERY_WORKSPACE_DB_PATH": ws_file,
+                "NEXAQUERY_LOCAL_LLM_PROVIDER": "extractive",
+                "NEXAQUERY_NLI_ENABLED": "false",
+            }
+            with patch.dict(os.environ, clean_env, clear=True):
+                at = AppTest.from_file(str(ROOT / "code" / "streamlit-app" / "app.py"))
+                at.run(timeout=30)
+                self.assertFalse(at.exception)
+                ws_store = at.session_state["_workspace_store"]
+                ws_id = at.session_state["active_workspace_id"]
+                actor_id = f"demo-{at.session_state['session_id']}"
+
+                # 1. Ingest single-chunk non-EC2 PDF and test Document Intelligence search button
+                doc_mgr = WorkspaceDocumentManager(ws_store)
+                doc_mgr.ingest_document(actor_id, ws_id, "m14_verify.pdf", pdf_bytes)
+                at.text_input(key="ws_doc_search_q").set_value(uid_tag).run(timeout=20)
+                at.button(key="ws_doc_search_btn").click().run(timeout=20)
+                self.assertFalse(at.exception)
+                self.assertEqual(len(at.error), 0)
+
+                # 2. Single-chunk uploaded document routes to DOCUMENT & returns PDF evidence
+                at.text_input(key="input").set_value(f"What does NexaQuery verify in {uid_tag}?").run(timeout=20)
+                self.assertFalse(at.exception)
+                self.assertEqual(at.session_state["last_route"], "DOCUMENT")
+                self.assertIn("citation retrieval", at.session_state["answers"][-1].lower())
+
+                # 3. Database Intelligence Read-Only SQL Runner handles LocalSQLResult & blocks DROP TABLE
+                at.button(key="db_sql_run_btn").click().run(timeout=20)
+                self.assertFalse(at.exception)
+                self.assertEqual(len(at.error), 0)
+                at.text_input(key="db_sql_input").set_value("DROP TABLE ec2_pricing").run(timeout=20)
+                at.button(key="db_sql_run_btn").click().run(timeout=20)
+                self.assertFalse(at.exception)
+                self.assertTrue(any("SQL_VALIDATION_ERROR" in e.value for e in at.error))
+
+        # 4. auth.get_active_shared_store() exposes shared store so get_local_database() activates PostgresEC2Database
+        import auth as _auth
+        import local_engine as _le
+
+        class _FakePGPricingStore:
+            _closed = False
+
+            def get_active_ec2_pricing_metadata(self):
+                return {
+                    "region": "us-east-1",
+                    "pricing_location": "US East (N. Virginia)",
+                    "publication_or_effective_date": "2026-12-01",
+                    "fetch_timestamp": "2026-12-17T00:00:00+00:00",
+                    "activated_at": "2026-12-17T00:00:00+00:00",
+                    "record_count": 1288,
+                    "validation_status": "VALID_WITH_WARNINGS",
+                    "quality": {"unpopulated_spot_count": 1288, "duplicate_count": 0},
+                    "source_urls": {},
+                }
+
+        _auth.reset_auth_service_for_tests()
+        _le._PG_EC2_DB_CACHE = None
+        try:
+            fake_pg_store = _FakePGPricingStore()
+            fake_svc = _auth.AuthService(session_secret=secrets.token_bytes(32), shared_store=fake_pg_store)
+            with patch.object(_auth, "_AUTH_SERVICE", fake_svc):
+                self.assertIs(_auth.get_active_shared_store(), fake_pg_store)
+                sel_db = _le.get_local_database()
+                self.assertEqual(sel_db.backend, "POSTGRESQL")
+                self.assertEqual(sel_db.row_count, 1288)
+        finally:
+            _le._PG_EC2_DB_CACHE = None
+            _auth.reset_auth_service_for_tests()
+
 
 if __name__ == "__main__":
     unittest.main()

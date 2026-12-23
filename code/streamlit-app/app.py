@@ -277,7 +277,9 @@ def header():
         st.error(f"Configuration error: {exc}")
         return
     if mode == "LOCAL":
-        runtime_ai = inspect_local_llm_runtime(probe_localhost=False)
+        runtime_ai = inspect_local_llm_runtime(
+            probe_localhost=not is_streamlit_cloud_profile()
+        )
         cloud_ai = get_cloud_llm_config()
         model_lbl = runtime_ai.get("model") or "qwen3.5:0.8b"
         if cloud_ai.get("configured") and (
@@ -297,8 +299,13 @@ def header():
                 f"Active Model Provider: **Cloud AI Not Configured** (missing `{miss_cf}` — "
                 "using grounded extractive mode only; loopback Ollama unreachable on Streamlit Cloud)"
             )
-        elif runtime_ai.get("configured_provider") == "ollama":
+        elif runtime_ai.get("effective_provider") == "ollama":
             provider_note = f"Active Model Provider: Local Ollama (`{model_lbl}`, not Bedrock)"
+        elif runtime_ai.get("configured_provider") == "ollama":
+            provider_note = (
+                f"Active Model Provider: Extractive Fallback "
+                f"(configured Ollama `{model_lbl}` is unreachable or unavailable)"
+            )
         else:
             provider_note = (
                 f"Active Model Provider: Local Ollama (`{model_lbl}` auto-connect) / Extractive Fallback"
@@ -608,13 +615,14 @@ def _format_answer_and_sources(response_output: Dict[str, Any]) -> tuple[str, st
         if db_lines:
             p_reg = str(response_output.get("pricing_region") or "UNKNOWN")
             p_loc = str(response_output.get("pricing_location") or "UNKNOWN")
+            db_backend_lbl = "POSTGRESQL" if "POSTGRESQL" in raw_answer else "LOCAL_SQLITE"
             reg_banner = (
                 f"Region: `{p_reg}` ({p_loc}) — single-region snapshot pricing, not global or live"
                 if p_reg != "UNKNOWN"
                 else "Region: `UNKNOWN` — static snapshot, not global AWS pricing"
             )
             sections.append(
-                f"**Pricing / Database Facts (`LOCAL_SQLITE` | {reg_banner}):**\n"
+                f"**Pricing / Database Facts (`{db_backend_lbl}` | {reg_banner}):**\n"
                 + "\n".join(f"- {l}" for l in db_lines)
             )
         if doc_bullets:
@@ -1918,7 +1926,7 @@ def _render_knowledge_base_tab(store: WorkspaceStore, user_id: str, active_ws: D
     with search_col2:
         do_doc_search = st.button("Search Docs", key="ws_doc_search_btn")
     if do_doc_search and doc_search_q.strip():
-        hits = doc_mgr.search_documents(user_id, active_ws["workspace_id"], doc_search_q.strip(), top_k=5)
+        hits = doc_mgr.search_workspace_documents(user_id, active_ws["workspace_id"], doc_search_q.strip(), top_k=5)
         if not hits:
             st.info("No matching passages found in this workspace's uploaded documents.")
         else:
@@ -1937,8 +1945,14 @@ def _render_knowledge_base_tab(store: WorkspaceStore, user_id: str, active_ws: D
         c1, c2, c3 = st.columns([4, 1, 1])
         with c1:
             st.markdown(
-                f"**{d['filename']}** (`{d['file_type']}`, {d['chunk_count']} chunks, "
+                f"**{d['filename']}** (`{d['file_type']}`, {d['chunk_count']} chunks, status `{d.get('status', 'unknown')}`, "
                 f"SHA-256 `{d['sha256'][:12]}...`)"
+            )
+            st.caption(
+                f"Storage: `{d.get('storage_backend', 'database')}` | "
+                f"Object Key: `{d.get('storage_object_key') or 'stored in database metadata'}` | "
+                f"Processing: `{d.get('processing_status', d.get('status', 'unknown'))}` | "
+                f"Indexing: `{d.get('indexing_status', d.get('status', 'unknown'))}`"
             )
         with c2:
             if st.button("Re-index", key=f"reindex_{d['doc_id']}"):
@@ -2007,16 +2021,17 @@ def _render_databases_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[s
                     else:
                         st.error(f"[{res.get('error_category')}] {redact_error_details(res.get('error_message'))}")
             else:
-                local_db_mod = importlib.import_module("local_db")
-                ldb = local_db_mod.LocalEC2Database()
+                ldb = _load_local_engine_attr("get_local_database")()
                 res = ldb.execute_sql(sql_sample)
                 st.markdown(
                     f"**Backend:** `{res.backend}` | **Status:** `{res.execution_status}` | **Rows:** `{len(res.rows)}`"
                 )
-                if res.success:
+                if res.execution_status == "success":
                     st.json(res.rows)
                 else:
-                    st.error(f"[{res.error_category}] {redact_error_details(res.error_message)}")
+                    st.error(
+                        f"[{res.error_code or 'SQL_ERROR'}] {redact_error_details(res.error_message)}"
+                    )
 
     if st.session_state.get("_is_public_guest"):
         st.info(
@@ -2057,6 +2072,44 @@ def _render_databases_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[s
     if not conns:
         st.info("No custom workspace databases connected. Built-in EC2 Pricing SQLite is active.")
         return
+    st.markdown("**Workspace Database Query**")
+    conn_options = {f"{c['name']} ({c['db_type']})": c["conn_id"] for c in conns}
+    selected_label = st.selectbox(
+        "Connected Database",
+        options=list(conn_options.keys()),
+        key="ws_db_query_connection",
+    )
+    selected_conn_id = conn_options[selected_label]
+    db_question = st.text_input(
+        "Natural-language question",
+        placeholder="How many rows are in orders?",
+        key="ws_db_query_question",
+    )
+    explicit_db_sql = st.text_area(
+        "Optional direct SQL preview",
+        placeholder="SELECT ... (optional; leave blank to generate safely)",
+        key="ws_db_query_sql",
+    )
+    if st.button("Validate & Run Workspace SQL", key="ws_db_query_run"):
+        db_mgr = WorkspaceDatabaseManager(store)
+        res = db_mgr.query_connection(
+            user_id,
+            active_ws["workspace_id"],
+            selected_conn_id,
+            question=db_question,
+            explicit_sql=explicit_db_sql.strip() or None,
+        )
+        st.markdown(
+            f"**Connection:** `{res.get('connection_name')}` | "
+            f"**Backend:** `{res.get('db_type')}` | "
+            f"**Status:** `{'success' if res.get('ok') else ('blocked' if res.get('blocked') else 'failed')}`"
+        )
+        if res.get("sql"):
+            st.code(str(res["sql"]), language="sql")
+        if res.get("ok"):
+            st.dataframe(res.get("rows") or [], use_container_width=True)
+        else:
+            st.error(str(res.get("error") or "Workspace database query failed safely."))
     for c in conns:
         col_a, col_b = st.columns([5, 1])
         with col_a:
@@ -2127,7 +2180,8 @@ def _render_settings_health_tab(store: WorkspaceStore, user_id: str) -> None:
     st.info(
         f"**Profile:** `{get_operating_profile()}` | "
         f"**Local Ollama:** `{'REACHABLE' if llm_status.get('ollama_api_reachable') else 'UNREACHABLE'}` "
-        f"(`{llm_status.get('endpoint')}`) | **Configured Provider:** `{llm_status.get('configured_provider')}` | "
+        f"(`{llm_status.get('endpoint')}`) | **Configured Provider:** `{llm_status.get('configured_provider')}` "
+        f"| **Effective Provider:** `{llm_status.get('effective_provider')}` | "
         f"**Cloud AI ({cloud_status.get('provider')}):** `{cloud_status.get('note')}`"
     )
 
@@ -2160,6 +2214,14 @@ def _render_answer_evidence_tab() -> None:
     if exec_sum.get("sql_executed"):
         st.markdown("**Executed Read-Only SQL:**")
         st.code(str(exec_sum["sql_executed"]), language="sql")
+    st.caption(
+        f"Execution Status: `{exec_sum.get('overall_execution_status', 'UNKNOWN')}` | "
+        f"Documents: `{exec_sum.get('document_retrieval_status', 'UNKNOWN')}` | "
+        f"SQL Validation: `{exec_sum.get('sql_validation_status', 'NOT_APPLICABLE')}` | "
+        f"SQL Execution: `{exec_sum.get('sql_execution_status', 'NOT_REQUESTED')}` | "
+        f"Document Evidence: `{exec_sum.get('document_evidence_count', 0)}` | "
+        f"Database Rows: `{exec_sum.get('database_result_count', 0)}`"
+    )
 
     if not latest_details:
         st.info("No external or database evidence citations were attached to the latest response.")
@@ -2177,6 +2239,12 @@ def _render_answer_evidence_tab() -> None:
         )
         if ev.get("source_url"):
             st.caption(f"Source / Page Citation: `{ev['source_url']}`")
+        if ev.get("source_type"):
+            st.caption(f"Source Type: `{ev['source_type']}`")
+        if ev.get("published_at"):
+            st.caption(f"Published: `{ev['published_at']}`")
+        if ev.get("retrieved_at"):
+            st.caption(f"Retrieved: `{ev['retrieved_at']}`")
         if ev.get("sql_query_reference"):
             st.code(str(ev["sql_query_reference"]), language="sql")
         if ev.get("content"):
@@ -2217,6 +2285,18 @@ def _render_aws_status_tab(store: WorkspaceStore, user_id: str) -> None:
         md_lines.append(f"| {row['Component']} | `{row['Status']}` | {row['Detail']} |")
     st.markdown("\n".join(md_lines))
 
+    if mode_info["mode_id"] == "LOCAL_DEVELOPMENT":
+        st.markdown("**Per-Service Status (Local Compatibility)**")
+        st.json(
+            {
+                "S3": {"status": "LOCAL_ADAPTER", "detail": "Persistent local object storage is active; no live S3 check."},
+                "Bedrock": {"status": "LOCAL_ADAPTER", "detail": "No live Bedrock model invocation."},
+                "Glue": {"status": "LOCAL_ADAPTER", "detail": "Local schema catalog is active; no live Glue check."},
+                "Athena": {"status": "LOCAL_ADAPTER", "detail": "Local SQLite/PostgreSQL execution is active; no billable Athena query."},
+                "IAM/STS": {"status": "NOT_CONFIGURED", "detail": "No live AWS identity check configured."},
+            }
+        )
+
     if st.button("Verify Live AWS Services", key="btn_verify_aws_live"):
         if not mode_info["aws_credentials_present"]:
             st.warning(
@@ -2247,10 +2327,13 @@ def _render_verification_dashboard_tab() -> None:
     ai_prov = diag.get("ai_provider") or {}
 
     if diag:
+        exec_sum = diag.get("execution_summary") or {}
         st.json(
             {
                 "route": (diag.get("route") or {}).get("route"),
+                "requested_route": (diag.get("route") or {}).get("requested_route"),
                 "verification_verdict": grounding.get("verdict"),
+                "execution_integrity_failed": bool(grounding.get("execution_integrity_failed")),
                 "citation_valid": grounding.get("citation_valid"),
                 "supported_claims": grounding.get("supported_claims"),
                 "total_claims": grounding.get("total_claims"),
@@ -2258,8 +2341,17 @@ def _render_verification_dashboard_tab() -> None:
                 "ai_provider_source": ai_prov.get("final_answer_source"),
                 "bedrock_executed": bool(ai_prov.get("is_bedrock")),
                 "fallback_used": bool(ai_prov.get("fallback_used")),
-                "sql_executed": (diag.get("execution_summary") or {}).get("sql_executed"),
-                "athena_query_id": (diag.get("execution_summary") or {}).get("athena_query_id"),
+                "overall_execution_status": exec_sum.get("overall_execution_status"),
+                "document_retrieval_status": exec_sum.get("document_retrieval_status"),
+                "sql_validation_status": exec_sum.get("sql_validation_status"),
+                "database_validation_status": exec_sum.get("database_validation_status"),
+                "sql_execution_status": exec_sum.get("sql_execution_status"),
+                "sql_executed": exec_sum.get("sql_executed"),
+                "document_evidence_count": exec_sum.get("document_evidence_count", 0),
+                "database_result_count": exec_sum.get("database_result_count", 0),
+                "athena_query_id": exec_sum.get("athena_query_id"),
+                "response_time_ms": diag.get("duration_ms"),
+                "failure_reason": ", ".join(diag.get("failed_sources") or []) or None,
             }
         )
     else:

@@ -72,6 +72,9 @@ class TestMasterPlatform(unittest.TestCase):
         self.store = WorkspaceStore(db_path=self.tmp_dir / "ws.db")
 
     def tearDown(self) -> None:
+        close = getattr(self.store, "close", None)
+        if callable(close):
+            close()
         self.tmp.cleanup()
 
     def test_workspace_conversation_isolation_and_search(self) -> None:
@@ -122,13 +125,24 @@ class TestMasterPlatform(unittest.TestCase):
 
     def test_multiformat_document_ingestion_dedup_reindex_delete_and_search(self) -> None:
         ws = self.store.create_workspace("alice", "Docs WS")
-        mgr = WorkspaceDocumentManager(self.store)
+        from object_storage import LocalObjectStorageProvider
+
+        object_store = LocalObjectStorageProvider(root_dir=str(self.tmp_dir / "document_store"))
+        mgr = WorkspaceDocumentManager(self.store, object_store=object_store)
 
         # TXT
         r_txt = mgr.ingest_document(
             "alice", ws["workspace_id"], "policy.txt", b"Enterprise retention policy is 90 days for audit logs."
         )
         self.assertFalse(r_txt["duplicate"])
+        self.assertEqual(r_txt["object_storage_provider"], "local_object_storage")
+        persisted_txt = self.store.get_document_with_text(
+            "alice", ws["workspace_id"], r_txt["doc_id"]
+        )
+        self.assertEqual(persisted_txt["storage_backend"], "local_object_storage")
+        self.assertTrue(persisted_txt["storage_object_key"])
+        stored_object = object_store.get_object(persisted_txt["storage_object_key"])
+        self.assertEqual(stored_object["sha256"], persisted_txt["sha256"])
         # Duplicate TXT rejected cleanly
         r_dup = mgr.ingest_document(
             "alice", ws["workspace_id"], "policy_copy.txt", b"Enterprise retention policy is 90 days for audit logs."
@@ -174,6 +188,9 @@ class TestMasterPlatform(unittest.TestCase):
         # Re-index & delete
         reindexed = mgr.reindex_document("alice", ws["workspace_id"], r_txt["doc_id"])
         self.assertTrue(reindexed["reindexed"])
+        restarted_store = WorkspaceStore(db_path=self.store.db_path)
+        restarted_docs = restarted_store.list_documents("alice", ws["workspace_id"])
+        self.assertTrue(any(d["doc_id"] == r_txt["doc_id"] for d in restarted_docs))
         self.assertTrue(mgr.delete_document("alice", ws["workspace_id"], r_txt["doc_id"]))
 
     def test_workspace_database_discovery_allowlist_and_sql_safety(self) -> None:
@@ -187,44 +204,57 @@ class TestMasterPlatform(unittest.TestCase):
         conn.close()
 
         ws = self.store.create_workspace("alice", "DB WS")
-        db_mgr = WorkspaceDatabaseManager(self.store)
-        reg = db_mgr.register_connection(
-            "alice",
-            ws["workspace_id"],
-            name="Sales SQLite",
-            db_type="sqlite",
-            dsn=str(ext_db),
-            allowed_tables=["orders"],
-        )
-        self.assertEqual(reg["allowed_tables"], ["orders"])
+        with WorkspaceDatabaseManager(self.store) as db_mgr:
+            reg = db_mgr.register_connection(
+                "alice",
+                ws["workspace_id"],
+                name="Sales SQLite",
+                db_type="sqlite",
+                dsn=str(ext_db),
+                allowed_tables=["orders"],
+            )
+            self.assertEqual(reg["allowed_tables"], ["orders"])
 
-        # Safe NL-to-SQL query
-        q_res = db_mgr.query_connection(
-            "alice", ws["workspace_id"], reg["conn_id"], question="How many rows in orders?"
-        )
-        self.assertTrue(q_res["ok"])
-        self.assertEqual(q_res["rows"][0]["total_count"], 2)
+            # Safe repeated NL-to-SQL queries reuse one read-only connection.
+            import workspace_db as workspace_db_module
 
-        # Disallowed table blocked by AthenaGuard
-        bad_tbl = db_mgr.query_connection(
-            "alice",
-            ws["workspace_id"],
-            reg["conn_id"],
-            question="show secrets",
-            explicit_sql="SELECT api_key FROM secrets LIMIT 5",
-        )
-        self.assertFalse(bad_tbl["ok"])
-        self.assertTrue(bad_tbl["blocked"])
+            with patch.object(
+                workspace_db_module,
+                "_open_readonly_sqlite",
+                wraps=workspace_db_module._open_readonly_sqlite,
+            ) as open_readonly:
+                q_res = db_mgr.query_connection(
+                    "alice", ws["workspace_id"], reg["conn_id"], question="How many rows in orders?"
+                )
+                self.assertTrue(q_res["ok"])
+                self.assertEqual(q_res["rows"][0]["total_count"], 2)
 
-        # Destructive SQL blocked
-        bad_dml = db_mgr.query_connection(
-            "alice",
-            ws["workspace_id"],
-            reg["conn_id"],
-            question="Delete all rows from orders",
-        )
-        self.assertFalse(bad_dml["ok"])
-        self.assertTrue(bad_dml["blocked"])
+                q_res2 = db_mgr.query_connection(
+                    "alice", ws["workspace_id"], reg["conn_id"], question="List orders"
+                )
+                self.assertTrue(q_res2["ok"])
+                self.assertEqual(open_readonly.call_count, 1)
+
+            # Disallowed table blocked by AthenaGuard
+            bad_tbl = db_mgr.query_connection(
+                "alice",
+                ws["workspace_id"],
+                reg["conn_id"],
+                question="show secrets",
+                explicit_sql="SELECT api_key FROM secrets LIMIT 5",
+            )
+            self.assertFalse(bad_tbl["ok"])
+            self.assertTrue(bad_tbl["blocked"])
+
+            # Destructive SQL blocked
+            bad_dml = db_mgr.query_connection(
+                "alice",
+                ws["workspace_id"],
+                reg["conn_id"],
+                question="Delete all rows from orders",
+            )
+            self.assertFalse(bad_dml["ok"])
+            self.assertTrue(bad_dml["blocked"])
 
     def test_engine_workspace_docs_db_multiturn_and_provider_fallback(self) -> None:
         ws = self.store.create_workspace("alice", "Integrated WS")

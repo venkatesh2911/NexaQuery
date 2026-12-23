@@ -143,6 +143,65 @@ class TestMission11AnswerGenerator(unittest.TestCase):
         self.assertIn("cloud_provider", diag)
         self.assertIn("aws_bedrock_agent", diag["cloud_provider"])
 
+    def test_01b_ollama_resolution_uses_only_available_model(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "NEXAQUERY_LOCAL_LLM_PROVIDER": "ollama",
+                "NEXAQUERY_LOCAL_LLM_MODEL": "qwen3.5:0.8b",
+                "NEXAQUERY_LOCAL_LLM_ENDPOINT": "http://127.0.0.1:11434",
+            },
+            clear=False,
+        ):
+            with patch(
+                "urllib.request.urlopen",
+                return_value=_FakeHTTPResponse({"models": [{"name": "qwen3.5:0.8b"}]}),
+            ):
+                prov, note = resolve_local_llm_provider()
+                self.assertIsInstance(prov, OllamaLocalProvider)
+                self.assertIsNone(note)
+
+            with patch(
+                "urllib.request.urlopen",
+                return_value=_FakeHTTPResponse({"models": [{"name": "other:latest"}]}),
+            ):
+                prov_missing, note_missing = resolve_local_llm_provider()
+                self.assertIsInstance(prov_missing, ExtractiveFallbackProvider)
+                self.assertIn("not installed", note_missing or "")
+
+    def test_chat_output_limit_is_bounded_and_thinking_disabled(self) -> None:
+        prov = OllamaLocalProvider(model_name="qwen3.5:0.8b", timeout_seconds=5.0)
+        captured = {}
+
+        def _fake_urlopen(request, timeout=None):
+            url = str(getattr(request, "full_url", "") or "")
+            if url.endswith("/api/tags"):
+                return _FakeHTTPResponse({"models": [{"name": "qwen3.5:0.8b"}]})
+            data = json.loads(request.data.decode("utf-8"))
+            captured.update(data)
+            return _FakeHTTPResponse(
+                {
+                    "model": "qwen3.5:0.8b",
+                    "message": {"role": "assistant", "content": "Hello"},
+                    "done": True,
+                    "eval_count": 2,
+                    "prompt_eval_count": 5,
+                }
+            )
+
+        with patch.dict(
+            os.environ,
+            {"NEXAQUERY_LOCAL_LLM_CHAT_MAX_TOKENS": "64"},
+            clear=False,
+        ), patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            result = prov.generate_chat(
+                [{"role": "user", "content": "Hello"}],
+                temperature=0.2,
+            )
+        self.assertTrue(result.success)
+        self.assertEqual(captured["options"]["num_predict"], 64)
+        self.assertFalse(captured["think"])
+
     def test_02_model_timeout_and_unavailable_fallback_to_extractive(self) -> None:
         prov = OllamaLocalProvider(model_name="llama3.2:3b", timeout_seconds=2.0)
 
@@ -163,6 +222,7 @@ class TestMission11AnswerGenerator(unittest.TestCase):
         self.assertEqual(res_to["answer_mode"], "extractive_fallback_provider_unavailable")
         self.assertTrue(res_to["ai_provider"]["fallback_used"])
         self.assertFalse(res_to["ai_provider"]["real_model_executed"])
+        self.assertEqual(res_to["ai_provider"]["configured_provider"], "ollama")
         self.assertIn("timed out", res_to["ai_provider"]["fallback_reason"].lower())
         self.assertIn("0.0104", res_to["answer"])
         self.assertEqual(res_to["grounding"]["verification"]["verdict"], "SUPPORTED")

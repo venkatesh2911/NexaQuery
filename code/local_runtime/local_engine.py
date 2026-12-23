@@ -94,8 +94,87 @@ logger = get_structured_logger("local_engine")
 
 _RETRIEVER: Optional[LocalDocumentRetriever] = None
 _LOCAL_DB: Optional[LocalEC2Database] = None
+_PG_EC2_DB_CACHE: Optional[Tuple[int, PostgresEC2Database]] = None
 _SOURCE_PROVENANCE: Optional[Dict[str, Dict[str, Any]]] = None
 _SINGLETON_LOCK = threading.Lock()
+
+
+def derive_hybrid_execution_status(
+    *,
+    route: str,
+    kb_requested: bool,
+    kb_invoked: bool,
+    kb_failed: bool,
+    kb_usable: bool,
+    sql_requested: bool,
+    sql_invoked: bool,
+    sql_res: Optional[Any],
+    document_evidence_count: int = 0,
+) -> Dict[str, Any]:
+    """Derive explicit, fail-closed branch execution metadata for the UI and verifier."""
+    kb_status = (
+        "NOT_REQUESTED"
+        if not kb_requested
+        else ("FAILED" if kb_failed or not kb_invoked else ("DOCUMENT_RETRIEVED" if kb_usable else "FAILED"))
+    )
+    sql_status = "NOT_REQUESTED"
+    sql_executed = False
+    database_validation_status = "NOT_APPLICABLE"
+    database_result_count = 0
+    sql_validation_status = "NOT_APPLICABLE"
+    if sql_requested:
+        if sql_res is None:
+            sql_status = "FAILED"
+            sql_validation_status = "NOT_ATTEMPTED"
+            database_validation_status = "NOT_ATTEMPTED"
+        else:
+            raw_status = str(getattr(sql_res, "execution_status", "") or "").lower()
+            if raw_status == "success":
+                sql_status = "DATABASE_EXECUTED"
+                sql_executed = True
+                sql_validation_status = "VALID"
+                database_validation_status = "VALID"
+                database_result_count = int(getattr(sql_res, "returned_row_count", 0) or len(getattr(sql_res, "rows", []) or []))
+            elif raw_status == "blocked":
+                sql_status = "FAILED"
+                sql_validation_status = "BLOCKED"
+                database_validation_status = "BLOCKED"
+            else:
+                sql_status = "FAILED"
+                sql_validation_status = "VALID" if getattr(sql_res, "sql_query", "") else "NOT_ATTEMPTED"
+                database_validation_status = sql_validation_status
+                database_result_count = 0
+
+    if route == "DOCUMENT":
+        overall = kb_status
+    elif route == "DATABASE":
+        overall = sql_status
+    elif route == "HYBRID":
+        kb_ok = kb_status == "DOCUMENT_RETRIEVED"
+        sql_ok = sql_status == "DATABASE_EXECUTED"
+        if kb_ok and sql_ok:
+            overall = "BOTH_EXECUTED"
+        elif kb_ok or sql_ok:
+            overall = "PARTIAL"
+        else:
+            overall = "FAILED"
+    elif route in {"CLARIFICATION", "UNSUPPORTED"}:
+        overall = "NOT_REQUIRED"
+    else:
+        overall = "NOT_REQUIRED"
+
+    return {
+        "overall_execution_status": overall,
+        "document_retrieval_status": kb_status,
+        "document_retrieved": kb_status == "DOCUMENT_RETRIEVED",
+        "sql_validation_status": sql_validation_status,
+        "sql_execution_status": sql_status,
+        "sql_executed": sql_executed,
+        "sql_query": str(getattr(sql_res, "sql_query", "") or "") if sql_res is not None else "",
+        "database_validation_status": database_validation_status,
+        "document_evidence_count": document_evidence_count,
+        "database_result_count": database_result_count,
+    }
 
 
 def get_local_source_provenance() -> Dict[str, Dict[str, Any]]:
@@ -501,7 +580,7 @@ def get_local_retriever() -> LocalDocumentRetriever:
 
 
 def get_local_database() -> Any:
-    global _LOCAL_DB
+    global _LOCAL_DB, _PG_EC2_DB_CACHE
     try:
         from auth import get_active_shared_store
 
@@ -510,10 +589,19 @@ def get_local_database() -> Any:
         shared = None
     if shared is not None and callable(getattr(shared, "get_active_ec2_pricing_metadata", None)):
         try:
+            cached_entry = _PG_EC2_DB_CACHE
+            if (
+                cached_entry is not None
+                and cached_entry[0] == id(shared)
+                and not getattr(shared, "_closed", False)
+            ):
+                return cached_entry[1]
             pg_db = PostgresEC2Database(shared)
             if pg_db.row_count > 0:
+                _PG_EC2_DB_CACHE = (id(shared), pg_db)
                 return pg_db
         except Exception as exc:
+            _PG_EC2_DB_CACHE = None
             logger.warning(
                 "PostgreSQL EC2 pricing unavailable (%s); falling back to local SQLite CSV",
                 redact_error_details(exc),
@@ -1549,6 +1637,18 @@ def _process_local_query_scoped(
         },
         "failed_sources": failed_sources,
     }
+    execution_contract = derive_hybrid_execution_status(
+        route=decision.route,
+        kb_requested=kb_requested,
+        kb_invoked=kb_invoked,
+        kb_failed=kb_failed,
+        kb_usable=kb_usable,
+        sql_requested=sql_requested,
+        sql_invoked=sql_invoked,
+        sql_res=sql_res,
+        document_evidence_count=len(doc_hits),
+    )
+    exec_summary.update(execution_contract)
 
     legacy_source = format_legacy_source_string(evidence_items)
     t_fus0 = time.monotonic()
@@ -1579,6 +1679,31 @@ def _process_local_query_scoped(
     bad_refs = gen_bundle["invalid_refs"]
     verification_report = gen_bundle["verification"]
     ai_provider_info = gen_bundle["ai_provider"]
+
+    if (
+        decision.route == RouteOutcome.HYBRID.value
+        and exec_summary.get("overall_execution_status") != "BOTH_EXECUTED"
+    ):
+        if isinstance(verification_report, dict):
+            verification_report = dict(verification_report)
+            verification_report["verdict"] = "INSUFFICIENT_EVIDENCE"
+            verification_report["execution_integrity_failed"] = True
+            verification_report["execution_integrity_reason"] = (
+                "HYBRID verification requires both document retrieval and database execution."
+            )
+        ai_provider_info = dict(ai_provider_info)
+        ai_provider_info["verification_passed"] = False
+        ai_provider_info["verification_rejected"] = True
+        existing_rejections = ai_provider_info.get("rejection_reasons")
+        rejection_reasons = (
+            list(existing_rejections)
+            if isinstance(existing_rejections, list)
+            else []
+        )
+        rejection_reasons.append(
+            "HYBRID verification rejected because both required branches were not executed successfully."
+        )
+        ai_provider_info["rejection_reasons"] = rejection_reasons
 
     duration_ms = round((time.monotonic() - t0) * 1000.0, 3)
     metrics.record_timing("request_duration_ms", duration_ms)
