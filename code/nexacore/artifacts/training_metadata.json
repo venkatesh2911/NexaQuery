@@ -1,0 +1,20 @@
+{
+  "trained_at": "2026-12-23T04:57:25.400588+00:00",
+  "reproduction_command": ".\\.venv\\Scripts\\python.exe scripts/train_nexacore.py",
+  "artifacts": {
+    "intent_model": "intent_model.json",
+    "domain_model": "domain_model.json",
+    "ranker_model": "ranker_model.json",
+    "confidence_model": "confidence_model.json"
+  },
+  "training_counts": {
+    "intent_classification": 68,
+    "domain_classification": 38,
+    "retrieval_ranking": 10,
+    "confidence_estimation": 8
+  },
+  "leakage_checks": {
+    "intent_overlap": 0,
+    "domain_overlap": 0
+  }
+}

@@ -85,6 +85,13 @@ _DB_KEYWORDS: Tuple[str, ...] = (
     "storage",
     "network performance",
     "top ",
+    "pricing record",
+    "pricing records",
+    "instance record",
+    "instance records",
+    "pricing database",
+    "uploaded csv",
+    "built-in pricing",
 )
 
 _SUPERLATIVE_OR_FILTER_KEYWORDS: Tuple[str, ...] = (
@@ -135,7 +142,13 @@ _DOC_KEYWORDS: Tuple[str, ...] = (
     "describe",
     "guide",
     "documentation",
+    "document",
+    "documents",
+    "uploaded document",
+    "reserved instance",
+    "reserved instances",
     "official doc",
+    "uploaded csv",
     "limitations",
     "limitation",
     "architecture",
@@ -161,6 +174,9 @@ _AWS_EC2_DOMAIN_KEYWORDS: Tuple[str, ...] = (
     "nitro",
     "on-demand",
     "ec2_pricing",
+    "pricing database",
+    "built-in pricing",
+    "uploaded csv",
 )
 
 _UNSUPPORTED_KEYWORDS: Tuple[str, ...] = (
@@ -543,7 +559,32 @@ def classify_query(
             requested_sources=[],
         )
 
-    if has_compare_intent and len(entities["instance_types"]) < 2 and not has_superlative:
+    has_doc_compare_signal = any(
+        kw in lowered
+        for kw in (
+            "uploaded document",
+            "my document",
+            "my pdf",
+            "aws documentation",
+            "uploaded csv",
+            "built-in pricing",
+            "pricing database",
+        )
+    )
+    has_records_listing_signal = any(
+        kw in lowered
+        for kw in (
+            "pricing record",
+            "pricing records",
+            "available pricing",
+            "instance record",
+            "instance records",
+            "available instances",
+            "show the available",
+        )
+    )
+
+    if has_compare_intent and len(entities["instance_types"]) < 2 and not has_superlative and not has_doc_compare_signal:
         return RouteDecision(
             route=RouteOutcome.CLARIFICATION.value,
             reason="Comparison requested without specifying at least two EC2 instance types.",
@@ -585,7 +626,7 @@ def classify_query(
         )
     )
 
-    if has_price_intent and not entities["instance_types"] and not has_superlative and not has_filter_or_agg:
+    if has_price_intent and not entities["instance_types"] and not has_superlative and not has_filter_or_agg and not has_records_listing_signal and not has_doc_compare_signal:
         return RouteDecision(
             route=RouteOutcome.CLARIFICATION.value,
             reason="Pricing query is missing a specific EC2 instance type or superlative/filter.",
@@ -604,10 +645,18 @@ def classify_query(
         )
 
     # 3. Route selection: HYBRID vs DATABASE vs DOCUMENT
-    has_db = bool(entities["db_signals"]) or (
-        bool(entities["instance_types"]) and not entities["doc_signals"]
+    # Comparing an uploaded doc vs AWS documentation (without pricing/CSV/DB) is DOCUMENT, not DATABASE/HYBRID.
+    is_pure_doc_compare = (
+        has_compare_intent
+        and any(k in lowered for k in ("uploaded document", "my document", "my pdf", "aws documentation"))
+        and not any(k in lowered for k in ("price", "pricing", "cost", "csv", "database", "record", "records"))
     )
-    has_doc = bool(entities["doc_signals"])
+    has_db = (not is_pure_doc_compare) and (
+        bool(entities["db_signals"]) or (
+            bool(entities["instance_types"]) and not entities["doc_signals"]
+        )
+    )
+    has_doc = bool(entities["doc_signals"]) or is_pure_doc_compare
 
     if has_db and has_doc:
         return RouteDecision(

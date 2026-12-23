@@ -1,0 +1,160 @@
+{
+  "evaluated_at": "2026-12-23T06:18:32.951903+00:00",
+  "dataset_version": "2.0.0",
+  "intent_classifier_held_out": {
+    "total": 208,
+    "correct": 137,
+    "accuracy": 0.6587,
+    "macro_f1": 0.6431,
+    "unsupported_rejection_rate": 0.8889,
+    "per_class": {
+      "DOCUMENT": {
+        "precision": 0.625,
+        "recall": 0.8333,
+        "f1": 0.7143,
+        "support": 36
+      },
+      "DATABASE": {
+        "precision": 0.6316,
+        "recall": 0.3333,
+        "f1": 0.4364,
+        "support": 36
+      },
+      "HYBRID": {
+        "precision": 0.5254,
+        "recall": 0.8611,
+        "f1": 0.6526,
+        "support": 36
+      },
+      "GENERAL": {
+        "precision": 0.7778,
+        "recall": 0.3889,
+        "f1": 0.5185,
+        "support": 36
+      },
+      "CLARIFICATION": {
+        "precision": 0.7826,
+        "recall": 0.6429,
+        "f1": 0.7059,
+        "support": 28
+      },
+      "UNSUPPORTED": {
+        "precision": 0.7805,
+        "recall": 0.8889,
+        "f1": 0.8312,
+        "support": 36
+      }
+    },
+    "confusion_matrix": {
+      "DOCUMENT": {
+        "DOCUMENT": 30,
+        "DATABASE": 0,
+        "HYBRID": 2,
+        "GENERAL": 4,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "DATABASE": {
+        "DOCUMENT": 0,
+        "DATABASE": 12,
+        "HYBRID": 24,
+        "GENERAL": 0,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "HYBRID": {
+        "DOCUMENT": 3,
+        "DATABASE": 2,
+        "HYBRID": 31,
+        "GENERAL": 0,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "GENERAL": {
+        "DOCUMENT": 11,
+        "DATABASE": 1,
+        "HYBRID": 0,
+        "GENERAL": 14,
+        "CLARIFICATION": 1,
+        "UNSUPPORTED": 9
+      },
+      "CLARIFICATION": {
+        "DOCUMENT": 4,
+        "DATABASE": 4,
+        "HYBRID": 2,
+        "GENERAL": 0,
+        "CLARIFICATION": 18,
+        "UNSUPPORTED": 0
+      },
+      "UNSUPPORTED": {
+        "DOCUMENT": 0,
+        "DATABASE": 0,
+        "HYBRID": 0,
+        "GENERAL": 0,
+        "CLARIFICATION": 4,
+        "UNSUPPORTED": 32
+      }
+    }
+  },
+  "domain_classifier_held_out": {
+    "selected_model": "m21_v3_word_plus_char",
+    "total": 180,
+    "primary_accuracy": 0.8833,
+    "topk_recall": 0.8833,
+    "all_labels_recalled": 0.8833,
+    "inf_ms_per_query": 0.8654,
+    "per_domain_recall": {
+      "aws": 0.9333,
+      "business": 0.9333,
+      "computer_science": 0.9333,
+      "cybersecurity": 0.8,
+      "databases": 0.9333,
+      "engineering": 0.8667,
+      "machine_learning": 0.9333,
+      "mathematics": 1.0,
+      "networking": 0.9333,
+      "programming": 1.0,
+      "python": 0.5333,
+      "science": 0.8
+    },
+    "m21_multilabel_eval": {
+      "total": 18,
+      "primary_accuracy": 0.8889,
+      "topk_recall": 0.8889,
+      "all_labels_recalled": 0.5,
+      "inf_ms_per_query": 2.4116,
+      "per_domain_recall": {
+        "aws": 0.6667,
+        "business": 1.0,
+        "computer_science": 1.0,
+        "cybersecurity": 0.25,
+        "databases": 0.3333,
+        "engineering": 0.5,
+        "machine_learning": 0.5,
+        "mathematics": 0.5,
+        "networking": 1.0,
+        "programming": 1.0,
+        "python": 1.0,
+        "science": 0.5
+      }
+    }
+  },
+  "query_planner": {
+    "total": 26,
+    "correct": 26,
+    "accuracy": 1.0
+  },
+  "retrieval_ranker_vs_bm25": {
+    "query_groups": 30,
+    "bm25_top1_accuracy": 0.9667,
+    "learned_ranker_top1_accuracy": 1.0,
+    "bm25_mrr": 0.9833,
+    "learned_ranker_mrr": 1.0
+  },
+  "confidence_estimator": {
+    "total": 90,
+    "decision_accuracy": 1.0,
+    "brier_score": 0.0281,
+    "abstain_threshold": 0.45
+  }
+}

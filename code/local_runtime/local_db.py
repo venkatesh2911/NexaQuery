@@ -343,6 +343,40 @@ def generate_local_sql(query: str) -> Optional[str]:
             f"WHERE {where_clause} ORDER BY on_demand_hourly_price ASC LIMIT 10"
         )
 
+    # Delegate broader Mission 19 hybrid/pricing-record patterns to NexaCore's
+    # structured QueryPlanner + AthenaGuard compiler (never unrestricted SQL).
+    # Keeps exact equality vCPU/memory parameter-mismatch safety tests intact.
+    _nc_planner_cues = (
+        "pricing record",
+        "pricing records",
+        "price record",
+        "available pricing",
+        "instance record",
+        "instance records",
+        "available instances",
+        "lowest available",
+        "lowest on-demand",
+        "cheapest",
+        "reserved pricing",
+        "reserved instance",
+        "reserved instances",
+        "storage",
+        "built-in pricing",
+        "uploaded csv",
+    )
+    if any(cue in lowered for cue in _nc_planner_cues):
+        try:
+            code_dir = str(ROOT_DIR / "code")
+            if code_dir not in sys.path:
+                sys.path.insert(0, code_dir)
+            from nexacore.database_query_planner import validate_and_compile_plan  # noqa: E402
+
+            _plan, compiled_sql, status, _err = validate_and_compile_plan(query)
+            if status == "VALID" and compiled_sql:
+                return compiled_sql
+        except Exception:  # noqa: BLE001
+            pass
+
     return None
 
 

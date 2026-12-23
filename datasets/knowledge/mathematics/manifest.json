@@ -1,0 +1,11 @@
+{
+  "domain": "mathematics",
+  "display_name": "Mathematics",
+  "description": "Project-owned seed knowledge pack for Mathematics.",
+  "dataset_version": "1.0.0",
+  "entries_file": "entries.jsonl",
+  "source": "nexaquery_curated_seed_v1",
+  "license": "Repository-owned educational seed (CC0-style internal project data)",
+  "collection_date": "2026-12-23",
+  "validation_status": "SEED_REVIEWED"
+}

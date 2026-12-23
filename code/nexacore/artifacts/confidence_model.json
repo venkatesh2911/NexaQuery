@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "abstain_threshold": 0.45,
+  "features": [
+    "has_doc_evidence",
+    "has_db_evidence",
+    "both_required_met",
+    "top_retrieval_score",
+    "citation_valid",
+    "sql_executed",
+    "missing_required_branch"
+  ],
+  "weights": {
+    "has_doc_evidence": 0.106261,
+    "has_db_evidence": 0.70889,
+    "both_required_met": 0.627495,
+    "top_retrieval_score": 1.007056,
+    "citation_valid": 2.284562,
+    "sql_executed": 0.70889,
+    "missing_required_branch": -2.804229
+  },
+  "bias": -1.910887,
+  "metadata": {
+    "dataset_version": "2.0.0",
+    "model_type": "logistic_evidence_confidence",
+    "training_examples": 180,
+    "epochs": 350
+  }
+}

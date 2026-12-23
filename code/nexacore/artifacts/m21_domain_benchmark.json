@@ -1,0 +1,146 @@
+{
+  "evaluated_at": "2026-12-23T06:18:32.951903+00:00",
+  "selected_model": "m21_v3_word_plus_char",
+  "leakage_v3_vs_v2_eval": 0,
+  "leakage_v3_vs_m21_eval": 0,
+  "benchmarks": {
+    "m20_v2_word_only": {
+      "train_examples": 624,
+      "train_ms": 48.52,
+      "eval_v2_n180": {
+        "total": 180,
+        "primary_accuracy": 0.3611,
+        "topk_recall": 0.3611,
+        "all_labels_recalled": 0.3611,
+        "inf_ms_per_query": 0.0497,
+        "per_domain_recall": {
+          "aws": 0.7333,
+          "business": 0.4667,
+          "computer_science": 0.2667,
+          "cybersecurity": 0.5333,
+          "databases": 0.2667,
+          "engineering": 0.2667,
+          "machine_learning": 0.3333,
+          "mathematics": 0.2667,
+          "networking": 0.5333,
+          "programming": 0.1333,
+          "python": 0.0667,
+          "science": 0.4667
+        }
+      },
+      "eval_m21_n18": {
+        "total": 18,
+        "primary_accuracy": 0.8333,
+        "topk_recall": 0.8333,
+        "all_labels_recalled": 0.4444,
+        "inf_ms_per_query": 0.0752,
+        "per_domain_recall": {
+          "aws": 0.6667,
+          "business": 0.5,
+          "computer_science": 1.0,
+          "cybersecurity": 0.25,
+          "databases": 0.3333,
+          "engineering": 0.5,
+          "machine_learning": 1.0,
+          "mathematics": 0.5,
+          "networking": 0.5,
+          "programming": 1.0,
+          "python": 1.0,
+          "science": 0.5
+        }
+      }
+    },
+    "m21_v3_word_only": {
+      "train_examples": 312,
+      "train_ms": 30.56,
+      "eval_v2_n180": {
+        "total": 180,
+        "primary_accuracy": 0.8167,
+        "topk_recall": 0.8167,
+        "all_labels_recalled": 0.8167,
+        "inf_ms_per_query": 0.0653,
+        "per_domain_recall": {
+          "aws": 0.8667,
+          "business": 0.9333,
+          "computer_science": 0.8667,
+          "cybersecurity": 0.7333,
+          "databases": 0.8667,
+          "engineering": 0.9333,
+          "machine_learning": 0.8,
+          "mathematics": 0.9333,
+          "networking": 0.8667,
+          "programming": 0.9333,
+          "python": 0.4,
+          "science": 0.6667
+        }
+      },
+      "eval_m21_n18": {
+        "total": 18,
+        "primary_accuracy": 0.8889,
+        "topk_recall": 0.8889,
+        "all_labels_recalled": 0.5,
+        "inf_ms_per_query": 0.0784,
+        "per_domain_recall": {
+          "aws": 0.6667,
+          "business": 1.0,
+          "computer_science": 1.0,
+          "cybersecurity": 0.25,
+          "databases": 0.3333,
+          "engineering": 0.5,
+          "machine_learning": 0.5,
+          "mathematics": 0.5,
+          "networking": 1.0,
+          "programming": 1.0,
+          "python": 1.0,
+          "science": 0.5
+        }
+      }
+    },
+    "m21_v3_word_plus_char": {
+      "train_examples": 312,
+      "train_ms": 126.36,
+      "eval_v2_n180": {
+        "total": 180,
+        "primary_accuracy": 0.8833,
+        "topk_recall": 0.8833,
+        "all_labels_recalled": 0.8833,
+        "inf_ms_per_query": 0.8654,
+        "per_domain_recall": {
+          "aws": 0.9333,
+          "business": 0.9333,
+          "computer_science": 0.9333,
+          "cybersecurity": 0.8,
+          "databases": 0.9333,
+          "engineering": 0.8667,
+          "machine_learning": 0.9333,
+          "mathematics": 1.0,
+          "networking": 0.9333,
+          "programming": 1.0,
+          "python": 0.5333,
+          "science": 0.8
+        }
+      },
+      "eval_m21_n18": {
+        "total": 18,
+        "primary_accuracy": 0.8889,
+        "topk_recall": 0.8889,
+        "all_labels_recalled": 0.5,
+        "inf_ms_per_query": 2.4116,
+        "per_domain_recall": {
+          "aws": 0.6667,
+          "business": 1.0,
+          "computer_science": 1.0,
+          "cybersecurity": 0.25,
+          "databases": 0.3333,
+          "engineering": 0.5,
+          "machine_learning": 0.5,
+          "mathematics": 0.5,
+          "networking": 1.0,
+          "programming": 1.0,
+          "python": 1.0,
+          "science": 0.5
+        }
+      }
+    }
+  }
+}

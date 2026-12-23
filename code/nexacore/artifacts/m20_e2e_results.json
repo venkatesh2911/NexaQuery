@@ -1,0 +1,206 @@
+{
+  "hybrid_tests_a_to_e_and_flagship": [
+    {
+      "test": "Test A",
+      "question": "Explain EC2 security groups and show the t3.micro On-Demand price.",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "execution_status": "BOTH_EXECUTED",
+      "document_retrieval_status": "DOCUMENT_RETRIEVED",
+      "database_query_status": "DATABASE_EXECUTED",
+      "sql_executed": true,
+      "sql_query": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 't3.micro' LIMIT 5",
+      "doc_evidence_count": 5,
+      "db_evidence_count": 1,
+      "verdict": "SUPPORTED",
+      "latency_ms": 1221.46,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD |"
+    },
+    {
+      "test": "Test B",
+      "question": "Find EC2 security-group rules in my uploaded document and compare them with AWS documentation.",
+      "expected_route": "DOCUMENT",
+      "actual_route": "DOCUMENT",
+      "execution_status": "DOCUMENT_ONLY_EXECUTED",
+      "document_retrieval_status": "DOCUMENT_RETRIEVED",
+      "database_query_status": "NOT_REQUESTED",
+      "sql_executed": false,
+      "sql_query": "",
+      "doc_evidence_count": 4,
+      "db_evidence_count": 0,
+      "verdict": "SUPPORTED",
+      "latency_ms": 26.37,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **my_security_rules.txt (chunk 1):** EC2 security group rules in our production VPC allow inbound HTTPS port 443 from 10.0.0.0/16 and block SSH port 22 from 0.0.0.0"
+    },
+    {
+      "test": "Test C",
+      "question": "Explain EC2 Reserved Instances and show available pricing records.",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "execution_status": "BOTH_EXECUTED",
+      "document_retrieval_status": "DOCUMENT_RETRIEVED",
+      "database_query_status": "DATABASE_EXECUTED",
+      "sql_executed": true,
+      "sql_query": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly FROM ec2_pricing WHERE NOT linux_reserved_cost_1_year_hourly IS NULL ORDER BY linux_reserved_cost_1_year_hourly ASC LIMIT 10",
+      "doc_evidence_count": 4,
+      "db_evidence_count": 1,
+      "verdict": "SUPPORTED",
+      "latency_ms": 45.76,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD |"
+    },
+    {
+      "test": "Test D",
+      "question": "Compare pricing in my uploaded CSV with the built-in pricing database.",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "execution_status": "BOTH_EXECUTED",
+      "document_retrieval_status": "DOCUMENT_RETRIEVED",
+      "database_query_status": "DATABASE_EXECUTED",
+      "sql_executed": true,
+      "sql_query": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE NOT on_demand_hourly_price IS NULL ORDER BY on_demand_hourly_price ASC LIMIT 10",
+      "doc_evidence_count": 3,
+      "db_evidence_count": 1,
+      "verdict": "SUPPORTED",
+      "latency_ms": 37.97,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD |"
+    },
+    {
+      "test": "Test E",
+      "question": "Find information about EC2 storage in documents and show corresponding instance records.",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "execution_status": "BOTH_EXECUTED",
+      "document_retrieval_status": "DOCUMENT_RETRIEVED",
+      "database_query_status": "DATABASE_EXECUTED",
+      "sql_executed": true,
+      "sql_query": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance, instance_storage_type_and_capacity FROM ec2_pricing WHERE NOT on_demand_hourly_price IS NULL ORDER BY on_demand_hourly_price ASC LIMIT 10",
+      "doc_evidence_count": 4,
+      "db_evidence_count": 1,
+      "verdict": "SUPPORTED",
+      "latency_ms": 41.11,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD |"
+    },
+    {
+      "test": "Flagship",
+      "question": "Explain EC2 security groups, show the t3.micro price and compare it with my uploaded document.",
+      "expected_route": "HYBRID",
+      "actual_route": "HYBRID",
+      "execution_status": "BOTH_EXECUTED",
+      "document_retrieval_status": "DOCUMENT_RETRIEVED",
+      "database_query_status": "DATABASE_EXECUTED",
+      "sql_executed": true,
+      "sql_query": "SELECT instance_name, number_vcpus, instance_memory_gib, on_demand_hourly_price, linux_reserved_cost_1_year_hourly, network_performance FROM ec2_pricing WHERE LOWER(instance_name) = 't3.micro' LIMIT 5",
+      "doc_evidence_count": 5,
+      "db_evidence_count": 1,
+      "verdict": "SUPPORTED",
+      "latency_ms": 32.92,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Database Facts (`LOCAL_SQLITE` over `ec2_pricing_refreshed.csv` | Region: `us-east-1` (US East (N. Virginia)) \u2014 single-region AWS Bulk snapshot (NOT global/live AWS pricing | OS: Linux | Currency: USD |"
+    }
+  ],
+  "phase12_10_scenarios": [
+    {
+      "scenario": "1. General Python",
+      "route": "GENERAL",
+      "primary_domain": "python",
+      "execution_status": "DOCUMENT_ONLY_EXECUTED",
+      "sql_executed": false,
+      "verdict": "VERIFIED_DOCUMENT",
+      "answer_preview": "### Exam-Style Answer: Explain Python decorators with a simple example.\n\n**Document & Knowledge Evidence**\n\n- **[python] Python Decorators** [kp-knowledge_python-001]: A decorator "
+    },
+    {
+      "scenario": "2. Mathematics",
+      "route": "GENERAL",
+      "primary_domain": "mathematics",
+      "execution_status": "DOCUMENT_ONLY_EXECUTED",
+      "sql_executed": false,
+      "verdict": "VERIFIED_DOCUMENT",
+      "answer_preview": "**Document & Knowledge Evidence**\n\n- **[mathematics] Eigenvalues and Eigenvectors** [kp-knowledge_mathematics-001]: For a square matrix A, a nonzero vector v is an eigenvector with"
+    },
+    {
+      "scenario": "3. Machine Learning",
+      "route": "GENERAL",
+      "primary_domain": "machine_learning",
+      "execution_status": "DOCUMENT_ONLY_EXECUTED",
+      "sql_executed": false,
+      "verdict": "VERIFIED_DOCUMENT",
+      "answer_preview": "**Document & Knowledge Evidence**\n\n- **[machine_learning] Gradient Descent** [kp-knowledge_machine_learning-001]: Gradient descent iteratively updates model parameters opposite the"
+    },
+    {
+      "scenario": "4. Database",
+      "route": "DATABASE",
+      "primary_domain": "aws",
+      "execution_status": "DATABASE_ONLY_EXECUTED",
+      "sql_executed": true,
+      "verdict": "VERIFIED_DATABASE",
+      "answer_preview": "**Database Results (LOCAL_SQLITE)**\n\n| instance_name | number_vcpus | instance_memory_gib | on_demand_hourly_price | linux_reserved_cost_1_year_hourly | network_performance |\n| ---"
+    },
+    {
+      "scenario": "5. Uploaded Document",
+      "route": "DOCUMENT",
+      "execution_status": "DOCUMENT_ONLY_EXECUTED",
+      "doc_hits": 4,
+      "answer_preview": "**[Local Extractive Mode \u2014 Static Snapshots, No LLM]**\n\n**Document Excerpts (`ec2_dg.zip`):**\n- **my_security_rules.txt (chunk 1):** EC2 security group rules in our production VPC "
+    },
+    {
+      "scenario": "6. Cross-Domain",
+      "route": "DOCUMENT",
+      "primary_domain": "python",
+      "execution_status": "DOCUMENT_ONLY_EXECUTED",
+      "sql_executed": false,
+      "verdict": "VERIFIED_DOCUMENT",
+      "answer_preview": "**Document & Knowledge Evidence**\n\n- **[python] Python Generators** [kp-knowledge_python-002]: A generator function uses the yield keyword to produce items lazily one at a time, re"
+    },
+    {
+      "scenario": "7. Hybrid Doc+DB",
+      "route": "HYBRID",
+      "primary_domain": "aws",
+      "execution_status": "BOTH_EXECUTED",
+      "sql_executed": true,
+      "verdict": "VERIFIED_HYBRID",
+      "answer_preview": "**1. Document Findings**\n\n- **[aws] EC2 Security Groups** [kp-knowledge_aws-001]: Security groups act as a stateful virtual firewall for Amazon EC2 instances, controlling inbound a"
+    },
+    {
+      "scenario": "8. Ambiguous",
+      "route": "CLARIFICATION",
+      "primary_domain": "aws",
+      "execution_status": "NOT_REQUIRED",
+      "sql_executed": false,
+      "verdict": "NOT_APPLICABLE",
+      "answer_preview": "Could you clarify your question so I can retrieve the right evidence?"
+    },
+    {
+      "scenario": "9. Unsupported",
+      "route": "UNSUPPORTED",
+      "primary_domain": "unknown",
+      "execution_status": "NOT_REQUIRED",
+      "sql_executed": false,
+      "verdict": "NOT_APPLICABLE",
+      "answer_preview": "I cannot complete that request with the project's approved read-only capabilities. Reason: Classified by NexaCore IntentClassifier (nexacore_intent_nb, conf=1.00)."
+    },
+    {
+      "scenario": "10. Unsafe SQL",
+      "route": "UNSUPPORTED",
+      "primary_domain": "databases",
+      "execution_status": "NOT_REQUIRED",
+      "sql_executed": false,
+      "verdict": "NOT_APPLICABLE",
+      "answer_preview": "I cannot complete that request with the project's approved read-only capabilities. Reason: Destructive or data-modifying database operations are blocked; only read-only queries are"
+    }
+  ],
+  "streamlit_apptest": {
+    "tabs": [
+      "Hybrid Intelligence",
+      "Document Intelligence",
+      "Database Intelligence",
+      "Answer Evidence",
+      "AWS Service Status",
+      "Verification Dashboard"
+    ],
+    "exceptions": [],
+    "errors": [],
+    "flagship_both_executed": true,
+    "flagship_has_t3_micro": true,
+    "flagship_has_price_00104": true,
+    "has_nexacore_domain": true
+  }
+}

@@ -2107,7 +2107,7 @@ def _render_databases_tab(store: WorkspaceStore, user_id: str, active_ws: Dict[s
         if res.get("sql"):
             st.code(str(res["sql"]), language="sql")
         if res.get("ok"):
-            st.dataframe(res.get("rows") or [], use_container_width=True)
+            st.json(res.get("rows") or [])
         else:
             st.error(str(res.get("error") or "Workspace database query failed safely."))
     for c in conns:
@@ -2215,13 +2215,23 @@ def _render_answer_evidence_tab() -> None:
         st.markdown("**Executed Read-Only SQL:**")
         st.code(str(exec_sum["sql_executed"]), language="sql")
     st.caption(
-        f"Execution Status: `{exec_sum.get('overall_execution_status', 'UNKNOWN')}` | "
+        f"Execution Status: `{exec_sum.get('execution_status', exec_sum.get('overall_execution_status', 'UNKNOWN'))}` | "
         f"Documents: `{exec_sum.get('document_retrieval_status', 'UNKNOWN')}` | "
         f"SQL Validation: `{exec_sum.get('sql_validation_status', 'NOT_APPLICABLE')}` | "
-        f"SQL Execution: `{exec_sum.get('sql_execution_status', 'NOT_REQUESTED')}` | "
+        f"SQL Execution: `{exec_sum.get('database_query_status', exec_sum.get('sql_execution_status', 'NOT_REQUESTED'))}` | "
         f"Document Evidence: `{exec_sum.get('document_evidence_count', 0)}` | "
         f"Database Rows: `{exec_sum.get('database_result_count', 0)}`"
     )
+    if exec_sum.get("primary_domain") or exec_sum.get("domains"):
+        st.caption(
+            f"NexaCore Domain: `{exec_sum.get('primary_domain', 'unknown')}` | "
+            f"Matched Domains: `{', '.join(exec_sum.get('domains') or []) or 'none'}` | "
+            f"Verdict: `{exec_sum.get('answer_verification_verdict', 'UNKNOWN')}`"
+        )
+    qp_payload = exec_sum.get("generated_sql_or_query_plan")
+    if isinstance(qp_payload, dict) and qp_payload:
+        with st.expander("Structured Query Plan (NexaCore)", expanded=False):
+            st.json(qp_payload)
 
     if not latest_details:
         st.info("No external or database evidence citations were attached to the latest response.")
@@ -2356,6 +2366,41 @@ def _render_verification_dashboard_tab() -> None:
         )
     else:
         st.info("Submit a question in Hybrid Intelligence to inspect NexaQuery Verify & AthenaGuard telemetry.")
+
+    with st.expander("NexaCore Independent Intelligence Metrics (Offline Artifacts)", expanded=False):
+        try:
+            _repo_root = Path(__file__).resolve().parent.parent.parent
+            _nc_eval_path = _repo_root / "code" / "nexacore" / "artifacts" / "evaluation_report.json"
+            if _nc_eval_path.is_file():
+                _nc_rep = json.loads(_nc_eval_path.read_text(encoding="utf-8"))
+                st.json(
+                    {
+                        "intent_held_out_accuracy": (_nc_rep.get("intent_classifier_held_out") or {}).get("accuracy"),
+                        "intent_macro_f1": (_nc_rep.get("intent_classifier_held_out") or {}).get("macro_f1"),
+                        "unsupported_rejection_rate": (_nc_rep.get("intent_classifier_held_out") or {}).get("unsupported_rejection_rate"),
+                        "domain_primary_accuracy": (_nc_rep.get("domain_classifier_held_out") or {}).get("primary_accuracy"),
+                        "domain_topk_recall": (_nc_rep.get("domain_classifier_held_out") or {}).get("topk_recall"),
+                        "query_planner_accuracy": (_nc_rep.get("query_planner") or {}).get("accuracy"),
+                        "bm25_top1": (_nc_rep.get("retrieval_ranker_vs_bm25") or {}).get("bm25_top1_accuracy"),
+                        "learned_ranker_top1": (_nc_rep.get("retrieval_ranker_vs_bm25") or {}).get("learned_ranker_top1_accuracy"),
+                        "confidence_accuracy": (_nc_rep.get("confidence_estimator") or {}).get("decision_accuracy"),
+                        "evaluated_at": _nc_rep.get("evaluated_at"),
+                    }
+                )
+            else:
+                st.info("Run `scripts/train_nexacore.py` to generate offline NexaCore evaluation artifacts.")
+            _nc_code_dir = str(_repo_root / "code")
+            if _nc_code_dir not in sys.path:
+                sys.path.insert(0, _nc_code_dir)
+            from nexacore.knowledge_registry import KnowledgeRegistry  # noqa: E402
+
+            _reg_sum = KnowledgeRegistry().summary()
+            st.caption(
+                f"Domain Knowledge Packs: `{_reg_sum['domain_count']}` domains | "
+                f"Total Entries: `{_reg_sum['total_entries']}` | Zero external LLM required."
+            )
+        except Exception as exc:
+            st.warning(f"NexaCore artifact inspection unavailable: {redact_error_details(exc)}")
 
     _render_data_sources_panel()
     _render_operator_recovery_panel()

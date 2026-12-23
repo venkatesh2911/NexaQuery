@@ -1,0 +1,55 @@
+{
+  "tabs_rendered": [
+    "Hybrid Intelligence",
+    "Document Intelligence",
+    "Database Intelligence",
+    "Answer Evidence",
+    "AWS Service Status",
+    "Verification Dashboard"
+  ],
+  "sections": {
+    "1_hybrid_intelligence": {
+      "passed": true,
+      "has_both_executed": true,
+      "has_t3_micro": true,
+      "has_price_00104": true,
+      "errors": []
+    },
+    "2_document_intelligence": {
+      "passed": true,
+      "uploader_present": true,
+      "search_button_executed": true,
+      "info_messages": [
+        "**LOCAL COMPATIBILITY MODE \u2014 AWS services are represented by local adapters.**  \nActive Model Provider: Local Ollama (`qwen3.5:0.8b` auto-connect) / Extractive Fallback | Document Retrieval: `Built-in EC2 Sample KB + Workspace BM25` | SQL Backend: `AthenaGuard Read-Only SQLite/PostgreSQL`",
+        "No matching passages found in this workspace's uploaded documents.",
+        "No custom documents uploaded in this workspace yet."
+      ],
+      "errors": []
+    },
+    "3_database_intelligence": {
+      "passed": true,
+      "valid_select_returned_t3_micro": true,
+      "drop_table_blocked": true,
+      "blocked_error_sample": [
+        "[SQL_VALIDATION_ERROR] Only SELECT queries are permitted; 'DROP' is rejected."
+      ]
+    },
+    "4_answer_evidence": {
+      "passed": true,
+      "has_nexacore_domain": true,
+      "has_execution_status": true,
+      "has_query_plan_json": true
+    },
+    "5_aws_service_status": {
+      "passed": true,
+      "reports_local_mode": true,
+      "aws_status_header_present": true
+    },
+    "6_verification_dashboard": {
+      "passed": true,
+      "has_v3_domain_accuracy_08833": true,
+      "has_verification_json": true,
+      "has_nexacore_telemetry": true
+    }
+  }
+}

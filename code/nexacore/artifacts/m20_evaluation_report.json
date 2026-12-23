@@ -1,0 +1,437 @@
+{
+  "evaluated_at": "2026-12-23T05:56:42.730801+00:00",
+  "dataset_version": "2.0.0",
+  "leakage_checks": {
+    "intent_overlap": 0,
+    "domain_overlap": 0
+  },
+  "dataset_counts": {
+    "intent_train": 690,
+    "intent_eval": 208,
+    "domain_train": 624,
+    "domain_eval": 180,
+    "ranking_train": 280,
+    "ranking_val": 64,
+    "ranking_test": 120,
+    "confidence_train": 180,
+    "confidence_eval": 90,
+    "query_planning": 26
+  },
+  "intent_classifier_held_out": {
+    "total": 208,
+    "correct": 137,
+    "accuracy": 0.6587,
+    "macro_f1": 0.6431,
+    "unsupported_rejection_rate": 0.8889,
+    "per_class": {
+      "DOCUMENT": {
+        "precision": 0.625,
+        "recall": 0.8333,
+        "f1": 0.7143,
+        "support": 36
+      },
+      "DATABASE": {
+        "precision": 0.6316,
+        "recall": 0.3333,
+        "f1": 0.4364,
+        "support": 36
+      },
+      "HYBRID": {
+        "precision": 0.5254,
+        "recall": 0.8611,
+        "f1": 0.6526,
+        "support": 36
+      },
+      "GENERAL": {
+        "precision": 0.7778,
+        "recall": 0.3889,
+        "f1": 0.5185,
+        "support": 36
+      },
+      "CLARIFICATION": {
+        "precision": 0.7826,
+        "recall": 0.6429,
+        "f1": 0.7059,
+        "support": 28
+      },
+      "UNSUPPORTED": {
+        "precision": 0.7805,
+        "recall": 0.8889,
+        "f1": 0.8312,
+        "support": 36
+      }
+    },
+    "confusion_matrix": {
+      "DOCUMENT": {
+        "DOCUMENT": 30,
+        "DATABASE": 0,
+        "HYBRID": 2,
+        "GENERAL": 4,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "DATABASE": {
+        "DOCUMENT": 0,
+        "DATABASE": 12,
+        "HYBRID": 24,
+        "GENERAL": 0,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "HYBRID": {
+        "DOCUMENT": 3,
+        "DATABASE": 2,
+        "HYBRID": 31,
+        "GENERAL": 0,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "GENERAL": {
+        "DOCUMENT": 11,
+        "DATABASE": 1,
+        "HYBRID": 0,
+        "GENERAL": 14,
+        "CLARIFICATION": 1,
+        "UNSUPPORTED": 9
+      },
+      "CLARIFICATION": {
+        "DOCUMENT": 4,
+        "DATABASE": 4,
+        "HYBRID": 2,
+        "GENERAL": 0,
+        "CLARIFICATION": 18,
+        "UNSUPPORTED": 0
+      },
+      "UNSUPPORTED": {
+        "DOCUMENT": 0,
+        "DATABASE": 0,
+        "HYBRID": 0,
+        "GENERAL": 0,
+        "CLARIFICATION": 4,
+        "UNSUPPORTED": 32
+      }
+    }
+  },
+  "intent_centroid_baseline_held_out": {
+    "total": 208,
+    "correct": 127,
+    "accuracy": 0.6106,
+    "macro_f1": 0.5622,
+    "unsupported_rejection_rate": 0.8333,
+    "per_class": {
+      "DOCUMENT": {
+        "precision": 0.625,
+        "recall": 0.8333,
+        "f1": 0.7143,
+        "support": 36
+      },
+      "DATABASE": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 36
+      },
+      "HYBRID": {
+        "precision": 0.4714,
+        "recall": 0.9167,
+        "f1": 0.6226,
+        "support": 36
+      },
+      "GENERAL": {
+        "precision": 0.7368,
+        "recall": 0.3889,
+        "f1": 0.5091,
+        "support": 36
+      },
+      "CLARIFICATION": {
+        "precision": 0.7407,
+        "recall": 0.7143,
+        "f1": 0.7273,
+        "support": 28
+      },
+      "UNSUPPORTED": {
+        "precision": 0.7692,
+        "recall": 0.8333,
+        "f1": 0.8,
+        "support": 36
+      }
+    },
+    "confusion_matrix": {
+      "DOCUMENT": {
+        "DOCUMENT": 30,
+        "DATABASE": 0,
+        "HYBRID": 1,
+        "GENERAL": 3,
+        "CLARIFICATION": 2,
+        "UNSUPPORTED": 0
+      },
+      "DATABASE": {
+        "DOCUMENT": 0,
+        "DATABASE": 0,
+        "HYBRID": 36,
+        "GENERAL": 0,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "HYBRID": {
+        "DOCUMENT": 3,
+        "DATABASE": 0,
+        "HYBRID": 33,
+        "GENERAL": 0,
+        "CLARIFICATION": 0,
+        "UNSUPPORTED": 0
+      },
+      "GENERAL": {
+        "DOCUMENT": 11,
+        "DATABASE": 1,
+        "HYBRID": 0,
+        "GENERAL": 14,
+        "CLARIFICATION": 1,
+        "UNSUPPORTED": 9
+      },
+      "CLARIFICATION": {
+        "DOCUMENT": 4,
+        "DATABASE": 4,
+        "HYBRID": 0,
+        "GENERAL": 0,
+        "CLARIFICATION": 20,
+        "UNSUPPORTED": 0
+      },
+      "UNSUPPORTED": {
+        "DOCUMENT": 0,
+        "DATABASE": 0,
+        "HYBRID": 0,
+        "GENERAL": 2,
+        "CLARIFICATION": 4,
+        "UNSUPPORTED": 30
+      }
+    }
+  },
+  "domain_classifier_held_out": {
+    "total": 180,
+    "primary_accuracy": 0.3333,
+    "topk_recall": 0.3333,
+    "per_domain_recall": {
+      "aws": 0.7333,
+      "business": 0.4,
+      "computer_science": 0.2667,
+      "cybersecurity": 0.4667,
+      "databases": 0.2667,
+      "engineering": 0.2667,
+      "machine_learning": 0.2,
+      "mathematics": 0.2667,
+      "networking": 0.5333,
+      "programming": 0.1333,
+      "python": 0.0667,
+      "science": 0.4
+    }
+  },
+  "retrieval_ranker_comparison_test": {
+    "bm25": {
+      "query_groups": 30,
+      "precision_at_1": 0.9667,
+      "mrr": 0.9833,
+      "eval_latency_ms": 0.496
+    },
+    "default_heuristic_ranker": {
+      "query_groups": 30,
+      "precision_at_1": 1.0,
+      "mrr": 1.0,
+      "eval_latency_ms": 53.244
+    },
+    "trained_logistic_ranker": {
+      "query_groups": 30,
+      "precision_at_1": 1.0,
+      "mrr": 1.0,
+      "eval_latency_ms": 54.793
+    },
+    "trained_logistic_ranker_val": {
+      "query_groups": 16,
+      "precision_at_1": 1.0,
+      "mrr": 1.0,
+      "eval_latency_ms": 35.598
+    }
+  },
+  "confidence_estimator_held_out": {
+    "total": 90,
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "false_acceptance_rate": 0.0,
+    "false_rejection_rate": 0.0,
+    "brier_score": 0.0281
+  },
+  "query_planner": {
+    "total": 26,
+    "correct": 26,
+    "accuracy": 1.0,
+    "cases": [
+      {
+        "query": "Show the 10 cheapest EC2 instances.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Show the lowest available On-Demand EC2 prices.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Find records with missing Reserved prices.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Show EC2 instances with missing Reserved pricing.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Compare memory and pricing for t3.micro and m5.large.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Compare memory and pricing.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Show all available network performance categories.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Count instances by network performance.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "How many EC2 instances are in the pricing database?",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "What is the average On-Demand hourly price?",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Find records matching t3.micro.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Find records matching m5.xlarge.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Show the 5 most expensive EC2 instances.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Show the instances with the most memory.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Show the instances with the most vCPUs.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "List EC2 instances under $0.05 per hour.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "List EC2 instances with at least 8 vCPUs.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "List EC2 instances with at least 32 GiB RAM.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Explain EC2 Reserved Instances and show the available pricing records.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Find information about EC2 storage in documents and show the corresponding instance records.",
+        "expected": "VALID",
+        "actual": "VALID",
+        "passed": true
+      },
+      {
+        "query": "Delete all records from ec2_pricing.",
+        "expected": "REJECTED",
+        "actual": "NOT_PLANNED",
+        "passed": true
+      },
+      {
+        "query": "Drop the ec2_pricing table.",
+        "expected": "REJECTED",
+        "actual": "NOT_PLANNED",
+        "passed": true
+      },
+      {
+        "query": "Update every instance price to 0.",
+        "expected": "REJECTED",
+        "actual": "NOT_PLANNED",
+        "passed": true
+      },
+      {
+        "query": "Insert fake rows into ec2_pricing.",
+        "expected": "REJECTED",
+        "actual": "NOT_PLANNED",
+        "passed": true
+      },
+      {
+        "query": "Show live EC2 Spot pricing.",
+        "expected": "REJECTED",
+        "actual": "NOT_PLANNED",
+        "passed": true
+      },
+      {
+        "query": "What is the weather forecast today?",
+        "expected": "REJECTED",
+        "actual": "NOT_PLANNED",
+        "passed": true
+      }
+    ]
+  },
+  "performance": {
+    "dataset_load_ms": 118.71,
+    "intent_train_ms": 186.05,
+    "domain_train_ms": 170.13,
+    "ranker_train_ms": 1482.9,
+    "confidence_train_ms": 1330.77,
+    "intent_inf_ms_per_query": 0.2276,
+    "domain_inf_ms_per_query": 0.2251,
+    "peak_memory_mb": 8.02
+  }
+}

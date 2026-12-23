@@ -1766,6 +1766,61 @@ def _process_local_query_scoped(
         if sql_requested
         else None
     )
+    # Build complete Mission 19 execution metadata contract alongside legacy keys.
+    _nc_plan_dict: Dict[str, Any] = {}
+    try:
+        code_dir = str(ROOT_DIR / "code")
+        if code_dir not in sys.path:
+            sys.path.insert(0, code_dir)
+        from nexacore.database_query_planner import plan_database_query  # noqa: E402
+        from nexacore.query_interpreter import QueryInterpreter  # noqa: E402
+
+        _nc_interp = QueryInterpreter().interpret(query)
+        _nc_domains = _nc_interp.domains
+        _nc_primary_domain = _nc_interp.primary_domain
+        if sql_requested:
+            _nc_plan = plan_database_query(effective_query)
+            if _nc_plan is not None:
+                _nc_plan_dict = _nc_plan.to_dict()
+            if sql_res is not None and getattr(sql_res, "sql_query", ""):
+                _nc_plan_dict["compiled_sql"] = sql_res.sql_query
+    except Exception:  # noqa: BLE001
+        _nc_domains = []
+        _nc_primary_domain = "unknown"
+
+    _legacy_overall = str(exec_summary.get("overall_execution_status") or "NOT_REQUIRED")
+    if _legacy_overall == "DOCUMENT_RETRIEVED":
+        _m19_exec_status = "DOCUMENT_ONLY_EXECUTED"
+    elif _legacy_overall == "DATABASE_EXECUTED":
+        _m19_exec_status = "DATABASE_ONLY_EXECUTED"
+    else:
+        _m19_exec_status = _legacy_overall
+
+    _doc_ev = [item.to_dict() for item in evidence_items if item.evidence_type == EvidenceType.DOCUMENT.value]
+    _db_ev = [item.to_dict() for item in evidence_items if item.evidence_type == EvidenceType.DATABASE.value]
+    _m19_verdict = (
+        str(verification_report.get("verdict"))
+        if isinstance(verification_report, dict) and verification_report.get("verdict")
+        else ("INSUFFICIENT_EVIDENCE" if _m19_exec_status in {"PARTIAL", "FAILED"} else "VERIFIED")
+    )
+    exec_summary.update(
+        {
+            "requested_route": decision.route,
+            "actual_route": decision.route,
+            "document_required": kb_requested,
+            "database_required": sql_requested,
+            "database_query_status": exec_summary.get("sql_execution_status", "NOT_REQUESTED"),
+            "generated_sql_or_query_plan": _nc_plan_dict,
+            "execution_status": _m19_exec_status,
+            "answer_verification_verdict": _m19_verdict,
+            "final_answer_source": str(ai_provider_info.get("final_answer_source") or answer_mode),
+            "primary_domain": _nc_primary_domain,
+            "domains": _nc_domains,
+            "document_evidence_count": len(_doc_ev),
+            "database_evidence_count": len(_db_ev),
+        }
+    )
+
     resolved_prov_db = local_db if local_db is not None else (active_db if sql_invoked else None)
     return {
         "execution_mode": "LOCAL",
@@ -1781,6 +1836,8 @@ def _process_local_query_scoped(
         "answer": raw_answer,
         "source": legacy_source,
         "evidence": [item.to_dict() for item in evidence_items],
+        "document_evidence": _doc_ev,
+        "database_evidence": _db_ev,
         "route": decision.to_dict(),
         "execution_summary": exec_summary,
         "fusion": fusion_report.to_dict(),

@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "features": [
+    "bm25_norm",
+    "token_coverage",
+    "title_overlap",
+    "phrase_match",
+    "domain_match"
+  ],
+  "weights": {
+    "bm25_norm": 0.934545,
+    "token_coverage": 2.474986,
+    "title_overlap": 1.91893,
+    "phrase_match": 0.235962,
+    "domain_match": 0.81319
+  },
+  "bias": -3.122787,
+  "metadata": {
+    "dataset_version": "2.0.0",
+    "model_type": "logistic_linear_ranker",
+    "training_pairs": 280,
+    "positive_pairs": 70,
+    "negative_pairs": 210,
+    "epochs": 300
+  }
+}
